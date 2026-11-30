@@ -18,6 +18,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.d2cplatform.data.local.AppDatabase
 import com.example.d2cplatform.data.repository.*
+import com.example.d2cplatform.ui.customer.auth.LoginScreen
+import com.example.d2cplatform.ui.customer.auth.LoginViewModel
 import com.example.d2cplatform.ui.customer.cart.CartScreen
 import com.example.d2cplatform.ui.customer.cart.CartViewModel
 import com.example.d2cplatform.ui.customer.checkout.CheckoutScreen
@@ -30,6 +32,7 @@ import com.example.d2cplatform.ui.customer.tracking.OrderTrackingScreen
 import com.example.d2cplatform.ui.customer.tracking.OrderTrackingViewModel
 
 sealed class CustomerScreen(val route: String, val title: String) {
+    object Login : CustomerScreen("customer_login", "Đăng nhập")
     object Menu : CustomerScreen("customer_menu", "Thực đơn")
     object Cart : CustomerScreen("customer_cart", "Giỏ hàng")
     object Checkout : CustomerScreen("customer_checkout", "Thanh toán")
@@ -54,6 +57,7 @@ fun CustomerMainScreen(
     val orderRepository = remember { OrderRepository() }
 
     // Initialize ViewModels
+    val loginViewModel = remember { LoginViewModel() }
     val menuViewModel = remember { MenuViewModel(menuRepository, cartRepository, orderRepository) }
     val cartViewModel = remember { CartViewModel(cartRepository) }
     val checkoutViewModel = remember { CheckoutViewModel(cartRepository, shippingRepository, voucherRepository, orderRepository) }
@@ -95,9 +99,22 @@ fun CustomerMainScreen(
     ) { innerPadding ->
         NavHost(
             navController = navController,
-            startDestination = CustomerScreen.Menu.route,
+            startDestination = CustomerScreen.Login.route,
             modifier = Modifier.padding(innerPadding)
         ) {
+            composable(CustomerScreen.Login.route) {
+                LoginScreen(
+                    viewModel = loginViewModel,
+                    onLoginSuccess = {
+                        val userAddress = loginViewModel.getDeliveryAddress()
+                        checkoutViewModel.updateAddress(userAddress.address)
+                        navController.navigate(CustomerScreen.Menu.route) {
+                            popUpTo(CustomerScreen.Login.route) { inclusive = true }
+                        }
+                    }
+                )
+            }
+
             composable(CustomerScreen.Menu.route) {
                 MenuScreen(
                     viewModel = menuViewModel,
