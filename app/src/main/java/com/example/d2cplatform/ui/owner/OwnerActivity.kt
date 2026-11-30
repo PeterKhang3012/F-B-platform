@@ -112,7 +112,7 @@ class OwnerActivity : AppCompatActivity() {
         newPage("Đăng nhập chủ quán")
         val address = field(page, "Địa chỉ máy chủ", "http://10.0.2.2:8787", InputType.TYPE_TEXT_VARIATION_URI)
         val password = field(page, "Mật khẩu", type = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        button("Đăng nhập") {
+        button("Đăng nhập máy chủ") {
             try {
                 val client = OwnerApi(address.text.toString())
                 val body = payload("password" to password.text.toString())
@@ -127,6 +127,13 @@ class OwnerActivity : AppCompatActivity() {
             } catch (error: IllegalArgumentException) {
                 notify(error.message ?: "Địa chỉ máy chủ không hợp lệ")
             }
+        }
+        button("⚡ Đăng nhập Chế độ Demo (Không cần máy chủ)") {
+            val mockClient = MockOwnerApi()
+            mockClient.token = "mock_token"
+            api = mockClient
+            newPage("Đang tải dữ liệu quán…")
+            refresh()
         }
     }
 
