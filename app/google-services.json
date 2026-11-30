@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "564097316930",
+    "project_id": "f-b-platform-ee42a",
+    "storage_bucket": "f-b-platform-ee42a.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:564097316930:android:1882968a4bdf274ef395db",
+        "android_client_info": {
+          "package_name": "com.example.d2cplatform"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBSqwoPLBMRZ0_7e3WfUXMiYT2zrZdWYTI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
