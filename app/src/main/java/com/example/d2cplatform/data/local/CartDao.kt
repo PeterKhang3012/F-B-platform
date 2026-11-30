@@ -12,14 +12,14 @@ interface CartDao {
     fun getAllCartItems(): Flow<List<CartEntity>>
 
     @Query("SELECT * FROM cart_items WHERE cartItemId = :id LIMIT 1")
-    suspend fun getCartItemById(id: String): CartEntity?
+    fun getCartItemById(id: String): CartEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertOrUpdate(item: CartEntity)
+    fun insertOrUpdate(item: CartEntity)
 
     @Query("DELETE FROM cart_items WHERE cartItemId = :id")
-    suspend fun deleteById(id: String)
+    fun deleteById(id: String)
 
     @Query("DELETE FROM cart_items")
-    suspend fun clearCart()
+    fun clearCart()
 }

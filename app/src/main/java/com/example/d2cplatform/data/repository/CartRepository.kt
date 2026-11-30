@@ -5,8 +5,10 @@ import com.example.d2cplatform.data.local.CartEntity
 import com.example.d2cplatform.data.model.CartItem
 import com.example.d2cplatform.data.model.MenuItem
 import com.example.d2cplatform.data.model.OptionItem
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 class CartRepository(private val cartDao: CartDao) {
 
@@ -20,7 +22,7 @@ class CartRepository(private val cartDao: CartDao) {
         selectedToppings: List<OptionItem>,
         note: String,
         quantity: Int = 1
-    ) {
+    ) = withContext(Dispatchers.IO) {
         val sizeId = selectedSize?.id ?: "no_size"
         val toppingsId = selectedToppings.map { it.id }.sorted().joinToString(",")
         val cleanNote = note.trim()
@@ -44,7 +46,7 @@ class CartRepository(private val cartDao: CartDao) {
         cartDao.insertOrUpdate(CartEntity.fromCartItem(newItem))
     }
 
-    suspend fun updateQuantity(cartItemId: String, newQuantity: Int) {
+    suspend fun updateQuantity(cartItemId: String, newQuantity: Int) = withContext(Dispatchers.IO) {
         if (newQuantity <= 0) {
             cartDao.deleteById(cartItemId)
         } else {
@@ -55,11 +57,11 @@ class CartRepository(private val cartDao: CartDao) {
         }
     }
 
-    suspend fun deleteCartItem(cartItemId: String) {
+    suspend fun deleteCartItem(cartItemId: String) = withContext(Dispatchers.IO) {
         cartDao.deleteById(cartItemId)
     }
 
-    suspend fun clearCart() {
+    suspend fun clearCart() = withContext(Dispatchers.IO) {
         cartDao.clearCart()
     }
 }

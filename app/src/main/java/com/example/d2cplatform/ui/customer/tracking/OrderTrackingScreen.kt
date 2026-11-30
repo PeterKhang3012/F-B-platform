@@ -1,8 +1,6 @@
 package com.example.d2cplatform.ui.customer.tracking
 
 import android.content.Intent
-import android.net.Uri
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -10,11 +8,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.DirectionsBike
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DirectionsBike
 import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,10 +21,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.d2cplatform.data.model.Order
+import androidx.core.net.toUri
 import com.example.d2cplatform.data.model.OrderStatus
-import java.text.NumberFormat
-import java.util.Locale
+import com.example.d2cplatform.ui.common.OrderStatusTimeline
+import com.example.d2cplatform.ui.common.PriceText
+import com.example.d2cplatform.ui.common.StatusBadge
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -38,15 +35,14 @@ fun OrderTrackingScreen(
 ) {
     val order by viewModel.currentOrder.collectAsState()
     val context = LocalContext.current
-    val currencyFormat = remember { NumberFormat.getCurrencyInstance(Locale("vi", "VN")) }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Theo dõi đơn hàng ${order?.id ?: ""}", fontWeight = FontWeight.Bold) },
+                title = { Text("Theo dõi đơn hàng", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Quay lại")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quay lại")
                     }
                 }
             )
@@ -56,6 +52,7 @@ fun OrderTrackingScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .background(Color(0xFFF5F5F5))
                     .padding(innerPadding)
                     .verticalScroll(rememberScrollState())
                     .padding(16.dp),
@@ -64,35 +61,53 @@ fun OrderTrackingScreen(
                 // Status Header Banner
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = when (currentOrder.status) {
-                            OrderStatus.CANCELLED -> Color(0xFFFFEBEE)
-                            OrderStatus.COMPLETED -> Color(0xFFE8F5E9)
+                            OrderStatus.REJECTED, OrderStatus.CANCELLED -> Color(0xFFFFEBEE)
+                            OrderStatus.DELIVERED -> Color(0xFFE8F5E9)
                             else -> MaterialTheme.colorScheme.primaryContainer
                         }
-                    )
+                    ),
+                    elevation = CardDefaults.cardElevation(0.dp)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = currentOrder.status.displayName,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = when (currentOrder.status) {
-                                OrderStatus.CANCELLED -> Color.Red
-                                OrderStatus.COMPLETED -> Color(0xFF2E7D32)
-                                else -> MaterialTheme.colorScheme.onPrimaryContainer
-                            }
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = currentOrder.status.displayName,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Black,
+                                color = when (currentOrder.status) {
+                                    OrderStatus.REJECTED, OrderStatus.CANCELLED -> Color.Red
+                                    OrderStatus.DELIVERED -> Color(0xFF2E7D32)
+                                    else -> MaterialTheme.colorScheme.onPrimaryContainer
+                                }
+                            )
+
+                            StatusBadge(
+                                text = if (currentOrder.isPaid) "Đã thanh toán" else "Thanh toán COD",
+                                containerColor = if (currentOrder.isPaid) Color(0xFFE8F5E9) else Color(0xFFFFF3E0),
+                                contentColor = if (currentOrder.isPaid) Color(0xFF2E7D32) else Color(0xFFE65100)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = when (currentOrder.status) {
-                                OrderStatus.PENDING -> "Đang chờ chủ quán kiểm tra và xác nhận đơn..."
-                                OrderStatus.PREPARING -> "Bếp đang chế biến món ăn theo yêu cầu của bạn."
+                                OrderStatus.PLACED -> "Đang chờ chủ quán kiểm tra và xác nhận đơn..."
+                                OrderStatus.CONFIRMED -> "Quán đã nhận đơn! Bếp đang chế biến món ăn."
                                 OrderStatus.PACKED -> "Đã đóng gói xong! Hệ thống đang gọi tài xế AhaMove."
-                                OrderStatus.DELIVERING -> "Tài xế đang trên đường giao món đến địa chỉ của bạn."
-                                OrderStatus.COMPLETED -> "Đơn hàng đã được giao thành công! Cảm ơn bạn."
-                                OrderStatus.CANCELLED -> currentOrder.rejectionReason ?: "Đơn hàng đã bị hủy."
+                                OrderStatus.FINDING_DRIVER -> "Hệ thống đang điều phối tài xế giao hàng..."
+                                OrderStatus.DRIVER_ARRIVED -> "Tài xế đã đến quán nhận món."
+                                OrderStatus.PICKED_UP -> "Tài xế đã nhận món từ quán."
+                                OrderStatus.DELIVERING -> "Tài xế đang trên đường giao đến bạn."
+                                OrderStatus.DELIVERED -> "Đơn hàng đã giao thành công! Cảm ơn bạn."
+                                OrderStatus.REJECTED -> currentOrder.rejectionReason ?: "Đơn hàng đã bị từ chối."
+                                OrderStatus.CANCELLED -> "Đơn hàng đã tự hủy do quán không xác nhận sau 10 phút."
                             },
                             fontSize = 14.sp,
                             color = Color.DarkGray
@@ -100,93 +115,35 @@ fun OrderTrackingScreen(
                     }
                 }
 
-                // Requirement 5.1: Live Timeline Tracker
+                // Timeline Component
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
                     elevation = CardDefaults.cardElevation(2.dp)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Tiến độ đơn hàng", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Text("Tiến độ đơn hàng", fontWeight = FontWeight.Black, fontSize = 16.sp)
                         Spacer(modifier = Modifier.height(16.dp))
-
-                        val steps = listOf(
-                            OrderStatus.PENDING,
-                            OrderStatus.PREPARING,
-                            OrderStatus.PACKED,
-                            OrderStatus.DELIVERING,
-                            OrderStatus.COMPLETED
-                        )
-
-                        val currentStepIndex = steps.indexOf(currentOrder.status)
-
-                        steps.forEachIndexed { index, status ->
-                            val isPassed = index <= currentStepIndex && currentOrder.status != OrderStatus.CANCELLED
-                            val isCurrent = index == currentStepIndex && currentOrder.status != OrderStatus.CANCELLED
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                val circleColor by animateColorAsState(
-                                    if (isPassed) MaterialTheme.colorScheme.primary else Color.LightGray, label = ""
-                                )
-
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(circleColor),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (isPassed) {
-                                        Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                    } else {
-                                        Text("${index + 1}", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.width(12.dp))
-
-                                Column {
-                                    Text(
-                                        text = status.displayName,
-                                        fontSize = 15.sp,
-                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isPassed) MaterialTheme.colorScheme.onSurface else Color.Gray
-                                    )
-                                }
-                            }
-
-                            if (index < steps.size - 1) {
-                                Box(
-                                    modifier = Modifier
-                                        .padding(start = 13.dp)
-                                        .height(24.dp)
-                                        .width(2.dp)
-                                        .background(if (index < currentStepIndex && currentOrder.status != OrderStatus.CANCELLED) MaterialTheme.colorScheme.primary else Color.LightGray)
-                                )
-                            }
-                        }
+                        OrderStatusTimeline(currentStatus = currentOrder.status)
                     }
                 }
 
-                // Requirement 4.2: Driver Information Card (AhaMove / Lalamove)
+                // Driver Info Card (chỉ hiện khi có tài xế)
                 currentOrder.driverInfo?.let { driver ->
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
                         elevation = CardDefaults.cardElevation(2.dp)
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
+                        Column(modifier = Modifier.padding(20.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.DirectionsBike, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Icon(Icons.AutoMirrored.Filled.DirectionsBike, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Thông tin tài xế giao hàng", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                Text("Thông tin tài xế giao hàng", fontWeight = FontWeight.Black, fontSize = 16.sp)
                             }
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Spacer(modifier = Modifier.height(16.dp))
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -195,88 +152,79 @@ fun OrderTrackingScreen(
                             ) {
                                 Column {
                                     Text("Tài xế: ${driver.name}", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Spacer(modifier = Modifier.height(4.dp))
                                     Text("Biển số xe: ${driver.licensePlate}", fontSize = 13.sp, color = Color.DarkGray)
+                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text("SĐT: ${driver.phone}", fontSize = 13.sp, color = Color.DarkGray)
                                 }
 
                                 Button(
                                     onClick = {
-                                        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${driver.phone}"))
+                                        val intent = Intent(Intent.ACTION_DIAL, "tel:${driver.phone}".toUri())
                                         context.startActivity(intent)
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32))
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                                    shape = RoundedCornerShape(12.dp)
                                 ) {
                                     Icon(Icons.Default.Phone, contentDescription = "Gọi", modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Gọi tài xế", fontSize = 13.sp)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Gọi tài xế", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
                     }
                 }
 
-                // Order items list summary
+                // Order Items Summary
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
                     elevation = CardDefaults.cardElevation(2.dp)
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Món đã đặt", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Spacer(modifier = Modifier.height(10.dp))
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Món đã đặt", fontWeight = FontWeight.Black, fontSize = 16.sp)
+                            Text(
+                                text = "Hình thức: ${currentOrder.paymentMethod.displayName}",
+                                fontSize = 12.sp,
+                                color = Color.Gray
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
 
                         currentOrder.items.forEach { item ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
+                                    .padding(vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("${item.quantity}x ${item.menuItemName}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                    item.selectedSize?.let { Text("Size: ${it.name}", fontSize = 12.sp, color = Color.Gray) }
+                                    Text("${item.quantity}x ${item.menuItemName}", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    item.selectedSize?.let { Text("Size: ${it.name}", fontSize = 13.sp, color = Color.Gray) }
                                     if (item.selectedToppings.isNotEmpty()) {
-                                        Text("Topping: " + item.selectedToppings.joinToString { it.name }, fontSize = 12.sp, color = Color.Gray)
+                                        Text("Topping: " + item.selectedToppings.joinToString { it.name }, fontSize = 13.sp, color = Color.Gray)
                                     }
                                     if (item.note.isNotEmpty()) {
-                                        Text("Ghi chú: ${item.note}", fontSize = 12.sp, color = Color(0xFFE65100))
+                                        Text("Ghi chú: ${item.note}", fontSize = 13.sp, color = Color(0xFFE65100))
                                     }
                                 }
-                                Text(currencyFormat.format(item.totalPrice), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                PriceText(priceVnd = item.totalPrice, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                             }
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = Color.LightGray.copy(alpha = 0.3f))
                         }
 
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Tổng cộng thanh toán:", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            Text(currencyFormat.format(currentOrder.totalAmount), fontWeight = FontWeight.Bold, fontSize = 16.sp, color = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
-
-                // Demo Simulation Helper Buttons (For video recording!)
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text("🎬 Nút Mô Phỏng Trạng Thái (Hỗ trợ quay Video Demo):", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(8.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { viewModel.simulateNextStatus() },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Chuyển Trạng Thái Kế", fontSize = 12.sp)
-                            }
-                            OutlinedButton(
-                                onClick = { viewModel.simulateStoreRejection() },
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Red)
-                            ) {
-                                Text("Từ Chối Đơn", fontSize = 12.sp)
-                            }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Tổng cộng thanh toán:", fontWeight = FontWeight.Black, fontSize = 16.sp)
+                            PriceText(priceVnd = currentOrder.totalAmount, fontSize = 18.sp, fontWeight = FontWeight.Black, color = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }

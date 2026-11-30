@@ -3,6 +3,7 @@ package com.example.d2cplatform.ui.customer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RestaurantMenu
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,6 +18,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.d2cplatform.data.local.AppDatabase
+import com.example.d2cplatform.data.model.PaymentMethod
 import com.example.d2cplatform.data.repository.*
 import com.example.d2cplatform.ui.customer.auth.LoginScreen
 import com.example.d2cplatform.ui.customer.auth.LoginViewModel
@@ -28,6 +30,7 @@ import com.example.d2cplatform.ui.customer.history.OrderHistoryScreen
 import com.example.d2cplatform.ui.customer.history.OrderHistoryViewModel
 import com.example.d2cplatform.ui.customer.menu.MenuScreen
 import com.example.d2cplatform.ui.customer.menu.MenuViewModel
+import com.example.d2cplatform.ui.customer.profile.ProfileScreen
 import com.example.d2cplatform.ui.customer.tracking.OrderTrackingScreen
 import com.example.d2cplatform.ui.customer.tracking.OrderTrackingViewModel
 
@@ -40,24 +43,28 @@ sealed class CustomerScreen(val route: String, val title: String) {
         fun createRoute(orderId: String) = "customer_tracking/$orderId"
     }
     object History : CustomerScreen("customer_history", "Lịch sử đơn")
+    object Profile : CustomerScreen("customer_profile", "Tài khoản")
 }
 
 @Composable
 fun CustomerMainScreen(
+    onSwitchRole: () -> Unit = {},
     navController: NavHostController = rememberNavController()
 ) {
     val context = LocalContext.current.applicationContext
 
-    // Initialize shared Repositories & Database singletons
+    // Use singletons for Database and OrderRepository
     val db = remember { AppDatabase.getDatabase(context) }
     val cartRepository = remember { CartRepository(db.cartDao()) }
     val menuRepository = remember { MenuRepository() }
     val shippingRepository = remember { ShippingRepository() }
     val voucherRepository = remember { VoucherRepository() }
-    val orderRepository = remember { OrderRepository() }
+    val orderRepository = remember { OrderRepository.instance }
 
     // Initialize ViewModels
     val loginViewModel = remember { LoginViewModel() }
+    val authState by loginViewModel.uiState.collectAsState()
+
     val menuViewModel = remember { MenuViewModel(menuRepository, cartRepository, orderRepository) }
     val cartViewModel = remember { CartViewModel(cartRepository) }
     val checkoutViewModel = remember { CheckoutViewModel(cartRepository, shippingRepository, voucherRepository, orderRepository) }
@@ -68,10 +75,11 @@ fun CustomerMainScreen(
 
     val bottomNavItems = listOf(
         CustomerScreen.Menu to Icons.Default.RestaurantMenu,
-        CustomerScreen.History to Icons.Default.History
+        CustomerScreen.History to Icons.Default.History,
+        CustomerScreen.Profile to Icons.Default.Person
     )
 
-    val showBottomBar = currentRoute in listOf(CustomerScreen.Menu.route, CustomerScreen.History.route)
+    val showBottomBar = currentRoute in listOf(CustomerScreen.Menu.route, CustomerScreen.History.route, CustomerScreen.Profile.route)
 
     Scaffold(
         bottomBar = {
@@ -118,7 +126,9 @@ fun CustomerMainScreen(
             composable(CustomerScreen.Menu.route) {
                 MenuScreen(
                     viewModel = menuViewModel,
-                    onNavigateToCart = { navController.navigate(CustomerScreen.Cart.route) }
+                    userWalletBalance = authState.walletBalance,
+                    onNavigateToCart = { navController.navigate(CustomerScreen.Cart.route) },
+                    onSwitchRole = onSwitchRole
                 )
             }
 
@@ -135,6 +145,7 @@ fun CustomerMainScreen(
                     viewModel = checkoutViewModel,
                     onNavigateBack = { navController.popBackStack() },
                     onOrderPlaced = { orderId ->
+                        // Việc trừ tiền ví đã được xử lý an toàn bên trong CheckoutViewModel.placeOrder()
                         navController.navigate(CustomerScreen.Tracking.createRoute(orderId)) {
                             popUpTo(CustomerScreen.Menu.route)
                         }
@@ -162,6 +173,18 @@ fun CustomerMainScreen(
                     onNavigateToCart = { navController.navigate(CustomerScreen.Cart.route) },
                     onNavigateToTracking = { orderId ->
                         navController.navigate(CustomerScreen.Tracking.createRoute(orderId))
+                    }
+                )
+            }
+
+            composable(CustomerScreen.Profile.route) {
+                ProfileScreen(
+                    authState = authState,
+                    onLogout = {
+                        loginViewModel.logout()
+                        navController.navigate(CustomerScreen.Login.route) {
+                            popUpTo(0) { inclusive = true } // Clear toàn bộ stack
+                        }
                     }
                 )
             }

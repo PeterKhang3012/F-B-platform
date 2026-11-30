@@ -5,7 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.d2cplatform.data.model.CartItem
 import com.example.d2cplatform.data.model.MenuItem
 import com.example.d2cplatform.data.model.OptionItem
-import com.example.d2cplatform.data.model.StoreStatus
+import com.example.d2cplatform.data.model.ShopStatus
 import com.example.d2cplatform.data.repository.CartRepository
 import com.example.d2cplatform.data.repository.MenuRepository
 import com.example.d2cplatform.data.repository.OrderRepository
@@ -21,10 +21,10 @@ class MenuViewModel(
     private val orderRepository: OrderRepository
 ) : ViewModel() {
 
-    val storeStatus: StateFlow<StoreStatus> = orderRepository.getStoreStatus().stateIn(
+    val storeStatus: StateFlow<ShopStatus> =     orderRepository.getStoreStatus().stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = StoreStatus()
+        initialValue = ShopStatus()
     )
 
     val menuItems: StateFlow<List<MenuItem>> = menuRepository.getMenu().stateIn(
@@ -49,12 +49,12 @@ class MenuViewModel(
         initialValue = 0
     )
 
-    val cartTotalPrice: StateFlow<Double> = cartRepository.cartItems.combine(cartRepository.cartItems) { items, _ ->
+    val cartTotalPrice: StateFlow<Long> = cartRepository.cartItems.combine(cartRepository.cartItems) { items, _ ->
         items.sumOf { it.totalPrice }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = 0.0
+        initialValue = 0L
     )
 
     fun addToCart(

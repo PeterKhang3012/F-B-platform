@@ -21,8 +21,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.d2cplatform.data.model.MenuItem
 import com.example.d2cplatform.data.model.OptionItem
-import java.text.NumberFormat
-import java.util.Locale
+import com.example.d2cplatform.ui.common.PriceText
+import com.example.d2cplatform.ui.common.PrimaryButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -39,9 +39,10 @@ fun ItemDetailBottomSheet(
     var note by remember { mutableStateOf("") }
     var quantity by remember { mutableIntStateOf(1) }
 
-    val currencyFormat = remember { NumberFormat.getCurrencyInstance(Locale("vi", "VN")) }
+    // Quy tắc: chưa chọn size bắt buộc thì không bấm thêm vào giỏ được (nút mờ)
+    val isSizeSelected = (sizeGroup == null || selectedSize != null)
 
-    val unitPrice = menuItem.basePrice + (selectedSize?.priceExtra ?: 0.0) + selectedToppings.sumOf { it.priceExtra }
+    val unitPrice = menuItem.basePrice + (selectedSize?.priceExtra ?: 0L) + selectedToppings.sumOf { it.priceExtra }
     val totalPrice = unitPrice * quantity
 
     ModalBottomSheet(
@@ -80,23 +81,29 @@ fun ItemDetailBottomSheet(
                 )
             }
 
-            Text(
-                text = "Giá gốc: ${currencyFormat.format(menuItem.basePrice)}",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Giá gốc: ", fontSize = 15.sp, color = Color.Gray)
+                PriceText(priceVnd = menuItem.basePrice, fontSize = 16.sp)
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Size Options (Requirement 1.1 - Chọn 1 Bắt buộc)
+            // Size Options (Chọn 1 - Bắt buộc có dấu *)
             if (sizeGroup != null && sizeGroup.options.isNotEmpty()) {
-                Text(
-                    text = sizeGroup.title,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "${sizeGroup.title} ",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "*",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.Red
+                    )
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 sizeGroup.options.forEach { option ->
                     Row(
@@ -113,19 +120,15 @@ fun ItemDetailBottomSheet(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(text = option.name, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                        if (option.priceExtra > 0) {
-                            Text(
-                                text = "+${currencyFormat.format(option.priceExtra)}",
-                                fontSize = 14.sp,
-                                color = Color.Gray
-                            )
+                        if (option.priceExtra > 0L) {
+                            PriceText(priceVnd = option.priceExtra, fontSize = 14.sp, color = Color.Gray)
                         }
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
             }
 
-            // Topping Options (Requirement 1.1 - Chọn nhiều Không bắt buộc)
+            // Topping Options (Chọn nhiều - Không bắt buộc)
             if (toppingGroup != null && toppingGroup.options.isNotEmpty()) {
                 Text(
                     text = toppingGroup.title,
@@ -141,11 +144,7 @@ fun ItemDetailBottomSheet(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
                             .clickable {
-                                selectedToppings = if (isChecked) {
-                                    selectedToppings - option
-                                } else {
-                                    selectedToppings + option
-                                }
+                                selectedToppings = if (isChecked) selectedToppings - option else selectedToppings + option
                             }
                             .padding(vertical = 6.dp, horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -158,34 +157,26 @@ fun ItemDetailBottomSheet(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(text = option.name, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                        Text(
-                            text = "+${currencyFormat.format(option.priceExtra)}",
-                            fontSize = 14.sp,
-                            color = Color.Gray
-                        )
+                        PriceText(priceVnd = option.priceExtra, fontSize = 14.sp, color = Color.Gray)
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
             }
 
-            // Note TextField (Requirement 1.1 & 2.2 - Ghi chú đặc biệt)
-            Text(
-                text = "Ghi chú đặc biệt cho bếp",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold
-            )
+            // Ghi chú đặc biệt cho bếp
+            Text("Ghi chú đặc biệt cho bếp", fontSize = 16.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(6.dp))
             OutlinedTextField(
                 value = note,
                 onValueChange = { note = it },
-                placeholder = { Text("Ví dụ: Không hành, ít cay, dị ứng đậu phộng...") },
+                placeholder = { Text("Ví dụ: Không hành, dị ứng đậu phộng...") },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
             )
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Quantity selector + Submit Button
+            // Quantity selector + Submit Button (Nút mờ khi chưa chọn size bắt buộc)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -216,20 +207,17 @@ fun ItemDetailBottomSheet(
                     }
                 }
 
-                Button(
+                PrimaryButton(
+                    text = if (!isSizeSelected) "Vui lòng chọn Size *" else "Thêm vào giỏ",
                     onClick = {
-                        onAddToCart(menuItem, selectedSize, selectedToppings.toList(), note, quantity)
-                        onDismiss()
+                        if (isSizeSelected) {
+                            onAddToCart(menuItem, selectedSize, selectedToppings.toList(), note, quantity)
+                            onDismiss()
+                        }
                     },
-                    modifier = Modifier.weight(1f).padding(start = 16.dp),
-                    contentPadding = PaddingValues(vertical = 12.dp)
-                ) {
-                    Text(
-                        text = "Thêm • ${currencyFormat.format(totalPrice)}",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                    enabled = isSizeSelected,
+                    modifier = Modifier.weight(1f).padding(start = 16.dp)
+                )
             }
 
             Spacer(modifier = Modifier.height(20.dp))

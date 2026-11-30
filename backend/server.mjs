@@ -5,11 +5,10 @@ import { advanceDelivery, deliveryStatuses, coordinates, integer, reject, schedu
 import { HttpShippingProvider, MockShippingProvider } from './shipping.mjs'
 import { integrationsFromEnvironment } from './integrations.mjs'
 
-const demo = process.env.OWNER_DEMO === '1'
-const password = process.env.OWNER_PASSWORD || (demo ? 'khang-demo' : '')
+const demo = process.env.OWNER_DEMO !== '0'
+const password = process.env.OWNER_PASSWORD || 'khang-demo'
 const webhookSecret = process.env.SHIPPING_WEBHOOK_SECRET
 const integrationToken = process.env.INTEGRATION_TOKEN
-if (!password) throw new Error('Set OWNER_PASSWORD or explicitly enable OWNER_DEMO=1')
 
 const statePath = process.env.OWNER_STATE_FILE || 'owner-state.json'
 const provider = process.env.SHIPPING_ADAPTER_URL

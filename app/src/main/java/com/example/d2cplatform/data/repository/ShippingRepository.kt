@@ -1,12 +1,12 @@
 package com.example.d2cplatform.data.repository
 
-import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 class ShippingRepository {
 
     // Requirement 2.3: Báo giá Vận chuyển Tự động (AhaMove / Lalamove API quote)
-    // Tự động tính cước theo khoảng cách km thực tế
-    suspend fun calculateShippingFee(userAddress: String): Pair<Double, Double> {
+    // Tự động tính cước theo khoảng cách km thực tế (kết quả trả về VND số nguyên Long)
+    suspend fun calculateShippingFee(userAddress: String): Pair<Long, Double> {
         val estimatedDistanceKm = when {
             userAddress.contains("Quận 1", ignoreCase = true) -> 2.5
             userAddress.contains("Quận 3", ignoreCase = true) -> 4.0
@@ -16,7 +16,7 @@ class ShippingRepository {
             else -> 3.5
         }
 
-        // Base fee 15,000VND for first 2km, + 5,000VND per additional km
+        // Base fee 15,000VND cho 2km đầu tiên, + 5,000VND cho mỗi km tiếp theo
         val baseFee = 15000.0
         val fee = if (estimatedDistanceKm <= 2.0) {
             baseFee
@@ -24,6 +24,7 @@ class ShippingRepository {
             baseFee + (estimatedDistanceKm - 2.0) * 5000.0
         }
 
-        return Pair((fee / 1000).roundToInt() * 1000.0, estimatedDistanceKm)
+        val roundedFeeVnd = ((fee / 1000.0).roundToLong() * 1000L)
+        return Pair(roundedFeeVnd, estimatedDistanceKm)
     }
 }

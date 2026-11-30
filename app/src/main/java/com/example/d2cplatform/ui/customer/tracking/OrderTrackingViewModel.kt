@@ -21,14 +21,17 @@ class OrderTrackingViewModel(
         initialValue = null
     )
 
-    // Helper functions to simulate store owner status updates for demo video recording!
+    // Luồng trạng thái chuẩn: PLACED -> CONFIRMED -> PACKED -> FINDING_DRIVER -> DRIVER_ARRIVED -> PICKED_UP -> DELIVERING -> DELIVERED
     fun simulateNextStatus() {
         val order = currentOrder.value ?: return
         val nextStatus = when (order.status) {
-            OrderStatus.PENDING -> OrderStatus.PREPARING
-            OrderStatus.PREPARING -> OrderStatus.PACKED
-            OrderStatus.PACKED -> OrderStatus.DELIVERING
-            OrderStatus.DELIVERING -> OrderStatus.COMPLETED
+            OrderStatus.PLACED -> OrderStatus.CONFIRMED
+            OrderStatus.CONFIRMED -> OrderStatus.PACKED
+            OrderStatus.PACKED -> OrderStatus.FINDING_DRIVER
+            OrderStatus.FINDING_DRIVER -> OrderStatus.DRIVER_ARRIVED
+            OrderStatus.DRIVER_ARRIVED -> OrderStatus.PICKED_UP
+            OrderStatus.PICKED_UP -> OrderStatus.DELIVERING
+            OrderStatus.DELIVERING -> OrderStatus.DELIVERED
             else -> order.status
         }
         orderRepository.updateOrderStatus(orderId, nextStatus)
@@ -39,7 +42,7 @@ class OrderTrackingViewModel(
             if (currentOrder.value?.isPaid == true) {
                 orderRepository.refundOrder(orderId)
             } else {
-                orderRepository.updateOrderStatus(orderId, OrderStatus.CANCELLED, "Quán hết nguyên liệu chả cá")
+                orderRepository.updateOrderStatus(orderId, OrderStatus.REJECTED, "Quán hết nguyên liệu chả cá")
             }
         }
     }

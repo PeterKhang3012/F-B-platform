@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Storefront
@@ -56,7 +56,9 @@ fun RoleSelectionScreen(
     var selectedRole by remember { mutableStateOf<String?>(null) }
 
     if (selectedRole == "customer") {
-        CustomerMainScreen()
+        CustomerMainScreen(
+            onSwitchRole = { selectedRole = null }
+        )
     } else {
         Scaffold(
             topBar = {
@@ -65,7 +67,7 @@ fun RoleSelectionScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Restaurant, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("D2C F&B Platform", fontWeight = FontWeight.Bold)
+                            Text("D2C F&B PLATFORM", fontWeight = FontWeight.Bold)
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
@@ -80,7 +82,7 @@ fun RoleSelectionScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                // Hero Banner Header
+                // Header Banner
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -101,7 +103,7 @@ fun RoleSelectionScreen(
                             color = Color.White.copy(alpha = 0.2f)
                         ) {
                             Text(
-                                text = "Nền tảng Đặt Món & Giao Hàng D2C",
+                                text = "Nền tảng đặt món & điều phối giao hàng",
                                 color = Color.White,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
@@ -110,13 +112,13 @@ fun RoleSelectionScreen(
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "CHỌN VAI TRÒ BẮT ĐẦU",
+                            text = "CHỌN CỔNG TRUY CẬP",
                             fontSize = 22.sp,
                             fontWeight = FontWeight.Black,
                             color = Color.White
                         )
                         Text(
-                            text = "Trải nghiệm hệ thống đặt món và quản lý vận hành tự động",
+                            text = "Vui lòng chọn cổng dịch vụ phù hợp với vai trò của bạn",
                             fontSize = 13.sp,
                             color = Color.White.copy(alpha = 0.9f)
                         )
@@ -125,7 +127,7 @@ fun RoleSelectionScreen(
 
                 Spacer(modifier = Modifier.height(24.dp))
 
-                // Customer Role Card (Tân)
+                // Cổng Khách Hàng
                 ElevatedCard(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -152,21 +154,21 @@ fun RoleSelectionScreen(
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column {
-                                    Text("APP KHÁCH HÀNG", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                    Text("Phụ trách: Tân", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                                    Text("CỔNG KHÁCH HÀNG", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                    Text("Đặt món & Theo dõi đơn hàng", fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                                 }
                             }
-                            Icon(Icons.Default.ArrowForward, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         }
 
                         Spacer(modifier = Modifier.height(12.dp))
                         HorizontalDivider(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f))
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        Text("• Duyệt thực đơn (Size, Topping, Ghi chú)", fontSize = 13.sp, color = Color.DarkGray)
-                        Text("• Giỏ hàng Room DB (Tách dòng tự động)", fontSize = 13.sp, color = Color.DarkGray)
-                        Text("• Báo giá ship AhaMove & Áp mã Voucher", fontSize = 13.sp, color = Color.DarkGray)
-                        Text("• Realtime Tracking & Đánh giá 1-5 sao", fontSize = 13.sp, color = Color.DarkGray)
+                        Text("• Duyệt thực đơn & tùy chỉnh size, topping", fontSize = 13.sp, color = Color.DarkGray)
+                        Text("• Giỏ hàng Room DB thông minh", fontSize = 13.sp, color = Color.DarkGray)
+                        Text("• Báo giá vận chuyển AhaMove & Mã giảm giá", fontSize = 13.sp, color = Color.DarkGray)
+                        Text("• Theo dõi lộ trình tài xế & Đánh giá chất lượng", fontSize = 13.sp, color = Color.DarkGray)
 
                         Spacer(modifier = Modifier.height(16.dp))
 
@@ -175,14 +177,14 @@ fun RoleSelectionScreen(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp)
                         ) {
-                            Text("VÀO TRẢI NGHIỆM VAI TRÒ KHÁCH HÀNG ➔", fontWeight = FontWeight.Bold)
+                            Text("TRUY CẬP ỨNG DỤNG KHÁCH HÀNG", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // Owner Role Card (Khang)
+                // Cổng Chủ Quán
                 ElevatedCard(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -209,21 +211,21 @@ fun RoleSelectionScreen(
                                 }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column {
-                                    Text("APP CHỦ QUÁN & BẾP", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                                    Text("Phụ trách: Khang", fontSize = 13.sp, color = MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.SemiBold)
+                                    Text("CỔNG QUẢN LÝ CỬA HÀNG", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                    Text("Xử lý đơn hàng & Bếp", fontSize = 13.sp, color = MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.SemiBold)
                                 }
                             }
-                            Icon(Icons.Default.ArrowForward, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                         }
 
                         Spacer(modifier = Modifier.height(12.dp))
                         HorizontalDivider(color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.2f))
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        Text("• Nhận đơn Realtime & Reo chuông báo đơn mới", fontSize = 13.sp, color = Color.DarkGray)
+                        Text("• Nhận đơn & thông báo chuông báo đơn mới", fontSize = 13.sp, color = Color.DarkGray)
                         Text("• Màn hình Bếp nổi bật ghi chú dị ứng", fontSize = 13.sp, color = Color.DarkGray)
-                        Text("• Quản lý trạng thái Quán (Mở/Bận/Đóng cửa)", fontSize = 13.sp, color = Color.DarkGray)
-                        Text("• Gọi Shipper AhaMove & Hoàn tiền tự động", fontSize = 13.sp, color = Color.DarkGray)
+                        Text("• Cấu hình trạng thái quán & Lịch hoạt động", fontSize = 13.sp, color = Color.DarkGray)
+                        Text("• Điều phối vận chuyển & Hoàn tiền tự động", fontSize = 13.sp, color = Color.DarkGray)
 
                         Spacer(modifier = Modifier.height(16.dp))
 
@@ -233,7 +235,7 @@ fun RoleSelectionScreen(
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary)
                         ) {
-                            Text("VÀO TRẢI NGHIỆM VAI TRÒ CHỦ QUÁN ➔", fontWeight = FontWeight.Bold)
+                            Text("TRUY CẬP TRANG QUẢN LÝ CỬA HÀNG", fontWeight = FontWeight.Bold)
                         }
                     }
                 }

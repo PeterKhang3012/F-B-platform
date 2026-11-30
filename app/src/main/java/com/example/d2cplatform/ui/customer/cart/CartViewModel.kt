@@ -20,12 +20,12 @@ class CartViewModel(
         initialValue = emptyList()
     )
 
-    val cartSubtotal: StateFlow<Double> = cartRepository.cartItems.combine(cartRepository.cartItems) { items, _ ->
+    val cartSubtotal: StateFlow<Long> = cartRepository.cartItems.combine(cartRepository.cartItems) { items, _ ->
         items.sumOf { it.totalPrice }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = 0.0
+        initialValue = 0L
     )
 
     fun updateQuantity(cartItemId: String, newQuantity: Int) {

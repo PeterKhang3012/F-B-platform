@@ -9,12 +9,12 @@ import kotlinx.coroutines.launch
 
 data class CheckoutUiState(
     val address: DeliveryAddress = DeliveryAddress(),
-    val shippingFee: Double = 20000.0,
+    val shippingFee: Long = 20000L,
     val distanceKm: Double = 3.5,
     val isCalculatingShipping: Boolean = false,
     val voucherCode: String = "",
     val appliedVoucher: Voucher? = null,
-    val discountAmount: Double = 0.0,
+    val discountAmount: Long = 0L,
     val voucherErrorMessage: String? = null,
     val paymentMethod: PaymentMethod = PaymentMethod.COD,
     val isPlacingOrder: Boolean = false,
@@ -35,12 +35,12 @@ class CheckoutViewModel(
         initialValue = emptyList()
     )
 
-    val subtotal: StateFlow<Double> = cartItems.map { list ->
+    val subtotal: StateFlow<Long> = cartItems.map { list ->
         list.sumOf { it.totalPrice }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = 0.0
+        initialValue = 0L
     )
 
     private val _uiState = MutableStateFlow(CheckoutUiState())
@@ -49,7 +49,6 @@ class CheckoutViewModel(
     val availableVouchers: List<Voucher> = voucherRepository.getAvailableVouchers()
 
     init {
-        // Calculate initial shipping fee for default address
         calculateShippingQuote(_uiState.value.address.address)
     }
 
@@ -59,7 +58,6 @@ class CheckoutViewModel(
         calculateShippingQuote(newAddress)
     }
 
-    // Requirement 2.3: Call AhaMove/Lalamove shipping quote API
     fun calculateShippingQuote(address: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(isCalculatingShipping = true) }
@@ -75,7 +73,6 @@ class CheckoutViewModel(
         }
     }
 
-    // Requirement 2.4: Áp Voucher & Kiểm tra mã
     fun applyVoucher(code: String) {
         val currentSubtotal = subtotal.value
         when (val result = voucherRepository.validateVoucher(code, currentSubtotal)) {
@@ -104,7 +101,7 @@ class CheckoutViewModel(
             it.copy(
                 voucherCode = "",
                 appliedVoucher = null,
-                discountAmount = 0.0,
+                discountAmount = 0L,
                 voucherErrorMessage = null
             )
         }
@@ -121,7 +118,6 @@ class CheckoutViewModel(
         _uiState.update { it.copy(paymentMethod = method) }
     }
 
-    // Requirement 2.5: Đặt hàng & kiểm tra xem quán có mở hay không
     fun placeOrder() {
         viewModelScope.launch {
             val items = cartItems.value
@@ -133,8 +129,24 @@ class CheckoutViewModel(
             val currentShippingFee = _uiState.value.shippingFee
             val currentDiscount = _uiState.value.discountAmount
 
-            // Formula: (Món + Topping) - Voucher + Phí giao hàng
-            val total = (currentSubtotal - currentDiscount).coerceAtLeast(0.0) + currentShippingFee
+            val total = (currentSubtotal - currentDiscount).coerceAtLeast(0L) + currentShippingFee
+
+            // LOGIC KIỂM TRA & TRỪ TIỀN ATOMIC (CHỐNG RACE CONDITION)
+            if (_uiState.value.paymentMethod == PaymentMethod.ONLINE_SANDBOX) {
+                // Sử dụng hàm deduct để vừa kiểm tra vừa trừ tiền cùng 1 lúc cho an toàn tuyệt đối
+                val isDeducted = UserSession.deduct(total)
+                if (!isDeducted) {
+                    _uiState.update {
+                        it.copy(
+                            isPlacingOrder = false,
+                            errorMessage = "Số dư ví không đủ (${UserSession.walletBalance.value}đ). Vui lòng nạp thêm hoặc chọn COD!"
+                        )
+                    }
+                    return@launch
+                }
+            }
+
+            val codAmount = if (_uiState.value.paymentMethod == PaymentMethod.COD) total else 0L
 
             val orderToPlace = Order(
                 items = items,
@@ -144,8 +156,10 @@ class CheckoutViewModel(
                 voucherCode = _uiState.value.voucherCode.ifEmpty { null },
                 discountAmount = currentDiscount,
                 totalAmount = total,
+                codAmount = codAmount,
                 paymentMethod = _uiState.value.paymentMethod,
-                isPaid = (_uiState.value.paymentMethod == PaymentMethod.ONLINE_SANDBOX)
+                isPaid = (_uiState.value.paymentMethod == PaymentMethod.ONLINE_SANDBOX),
+                status = OrderStatus.PLACED
             )
 
             val result = orderRepository.placeOrder(orderToPlace)
@@ -155,6 +169,10 @@ class CheckoutViewModel(
                     _uiState.update { it.copy(isPlacingOrder = false, orderPlacedSuccess = placedOrder) }
                 },
                 onFailure = { error ->
+                    // LOGIC HOÀN TIỀN KHI LỖI: Nếu quán đang Đóng cửa/Bận -> Đặt lỗi -> Hoàn lại ngay tiền vào ví!
+                    if (_uiState.value.paymentMethod == PaymentMethod.ONLINE_SANDBOX) {
+                        UserSession.refund(total)
+                    }
                     _uiState.update { it.copy(isPlacingOrder = false, errorMessage = error.message) }
                 }
             )

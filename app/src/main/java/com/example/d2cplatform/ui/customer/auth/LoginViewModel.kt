@@ -1,11 +1,14 @@
 package com.example.d2cplatform.ui.customer.auth
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.example.d2cplatform.data.model.DeliveryAddress
+import com.example.d2cplatform.data.repository.UserSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 data class AuthUiState(
     val email: String = "tan.customer@gmail.com",
@@ -13,6 +16,7 @@ data class AuthUiState(
     val customerName: String = "Nguyễn Văn Tân",
     val phone: String = "0912345678",
     val address: String = "123 Nguyễn Huệ, Quận 1, TP.HCM",
+    val walletBalance: Long = 500000L,
     val isLoggedIn: Boolean = false,
     val isRegisterMode: Boolean = false,
     val errorMessage: String? = null
@@ -22,6 +26,15 @@ class LoginViewModel : ViewModel() {
 
     private val _uiState = MutableStateFlow(AuthUiState())
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
+
+    init {
+        // Lắng nghe realtime sự thay đổi của Ví điện tử từ UserSession
+        viewModelScope.launch {
+            UserSession.walletBalance.collect { balance ->
+                _uiState.update { it.copy(walletBalance = balance) }
+            }
+        }
+    }
 
     fun updateEmail(email: String) {
         _uiState.update { it.copy(email = email) }

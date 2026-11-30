@@ -6,8 +6,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ShoppingCart
@@ -21,8 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.d2cplatform.data.model.CartItem
-import java.text.NumberFormat
-import java.util.Locale
+import com.example.d2cplatform.ui.common.PriceText
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -34,15 +33,13 @@ fun CartScreen(
     val cartItems by viewModel.cartItems.collectAsState()
     val subtotal by viewModel.cartSubtotal.collectAsState()
 
-    val currencyFormat = remember { NumberFormat.getCurrencyInstance(Locale("vi", "VN")) }
-
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("Giỏ hàng của bạn", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Quay lại")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Quay lại")
                     }
                 },
                 actions = {
@@ -67,14 +64,11 @@ fun CartScreen(
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Tạm tính món ăn:", fontSize = 15.sp, color = Color.Gray)
-                            Text(
-                                currencyFormat.format(subtotal),
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            PriceText(priceVnd = subtotal, fontSize = 16.sp)
                         }
                         Spacer(modifier = Modifier.height(12.dp))
                         Button(
@@ -82,12 +76,10 @@ fun CartScreen(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text(
-                                text = "Tiếp tục Thanh Toán • ${currencyFormat.format(subtotal)}",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(vertical = 4.dp)
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Tiếp tục Thanh Toán • ", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                PriceText(priceVnd = subtotal, color = Color.White, fontSize = 16.sp)
+                            }
                         }
                     }
                 }
@@ -122,7 +114,6 @@ fun CartScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                // Notice banner showing Requirement 2.2 logic
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -145,7 +136,6 @@ fun CartScreen(
                     items(cartItems, key = { it.cartItemId }) { item ->
                         CartItemRow(
                             item = item,
-                            currencyFormat = currencyFormat,
                             onQuantityChange = { newQty -> viewModel.updateQuantity(item.cartItemId, newQty) },
                             onDelete = { viewModel.deleteItem(item.cartItemId) }
                         )
@@ -159,7 +149,6 @@ fun CartScreen(
 @Composable
 fun CartItemRow(
     item: CartItem,
-    currencyFormat: NumberFormat,
     onQuantityChange: (Int) -> Unit,
     onDelete: () -> Unit
 ) {
@@ -183,7 +172,6 @@ fun CartItemRow(
                         color = MaterialTheme.colorScheme.onSurface
                     )
 
-                    // Size display
                     item.selectedSize?.let { size ->
                         Text(
                             text = "Size: ${size.name}",
@@ -192,16 +180,14 @@ fun CartItemRow(
                         )
                     }
 
-                    // Toppings list
                     if (item.selectedToppings.isNotEmpty()) {
                         Text(
-                            text = "Topping: " + item.selectedToppings.joinToString(", ") { "${it.name} (+${currencyFormat.format(it.priceExtra)})" },
+                            text = "Topping: " + item.selectedToppings.joinToString(", ") { "${it.name}" },
                             fontSize = 13.sp,
                             color = Color.DarkGray
                         )
                     }
 
-                    // Note tag
                     if (item.note.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(4.dp))
                         Surface(
@@ -231,12 +217,11 @@ fun CartItemRow(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "${currencyFormat.format(item.unitPrice)} × ${item.quantity} = ${currencyFormat.format(item.totalPrice)}",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PriceText(priceVnd = item.unitPrice, fontSize = 15.sp)
+                    Text(" × ${item.quantity} = ", fontSize = 14.sp)
+                    PriceText(priceVnd = item.totalPrice, fontSize = 15.sp)
+                }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(

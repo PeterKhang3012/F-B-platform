@@ -1,19 +1,20 @@
 package com.example.d2cplatform.data.model
 
+// Quy tắc nghiệp vụ: Tiền là số nguyên VND (Long), không dùng số thực
 data class CartItem(
     val cartItemId: String = "",
     val menuItemId: String = "",
     val menuItemName: String = "",
     val menuItemImage: String = "",
-    val basePrice: Double = 0.0,
+    val basePrice: Long = 0L,
     val selectedSize: OptionItem? = null,
     val selectedToppings: List<OptionItem> = emptyList(),
     val note: String = "",
     val quantity: Int = 1
 ) {
-    val unitPrice: Double
-        get() = basePrice + (selectedSize?.priceExtra ?: 0.0) + selectedToppings.sumOf { it.priceExtra }
+    val unitPrice: Long
+        get() = basePrice + (selectedSize?.priceExtra ?: 0L) + selectedToppings.sumOf { it.priceExtra }
 
-    val totalPrice: Double
+    val totalPrice: Long
         get() = unitPrice * quantity
 }

@@ -36,7 +36,6 @@ export function scheduleEntry(entry) {
 }
 
 export function localTime(now) {
-  // The shop operates on Vietnam time. ISO fields are used only for local calendar lookup.
   const local = new Date(now + 7 * 60 * 60 * 1000)
   return { day: local.getUTCDay(), date: local.toISOString().slice(0, 10), time: local.toISOString().slice(11, 16) }
 }
@@ -69,4 +68,28 @@ export function advanceDelivery(order, status, driver, now) {
   if (!assigned) order.status = status
   order.updatedAt = now
   return true
+}
+
+// Hàm validateVoucher chạy phía server theo đúng quy tắc nghiệp vụ
+export function validateVoucher(voucher, subtotal, now = Date.now()) {
+  if (!voucher) return { valid: false, reason: 'Mã giảm giá không tồn tại' }
+  if (voucher.expiredAt && voucher.expiredAt < now) return { valid: false, reason: 'Mã giảm giá đã hết hạn sử dụng' }
+  if (voucher.usageLimit && voucher.timesUsed >= voucher.usageLimit) return { valid: false, reason: 'Mã giảm giá đã hết lượt sử dụng' }
+  if (subtotal < voucher.minOrderAmount) {
+    const missing = voucher.minOrderAmount - subtotal
+    return { valid: false, reason: `Đơn hàng chưa đạt mức tối thiểu ${voucher.minOrderAmount}đ (Thiếu ${missing}đ)` }
+  }
+
+  let discount = 0
+  if (voucher.type === 'PERCENT') {
+    discount = Math.floor((subtotal * voucher.discountValue) / 100)
+    if (voucher.maxDiscount && discount > voucher.maxDiscount) {
+      discount = voucher.maxDiscount
+    }
+  } else if (voucher.type === 'FIXED_AMOUNT') {
+    discount = voucher.discountValue
+  }
+
+  discount = Math.min(discount, subtotal)
+  return { valid: true, discountAmount: discount, voucher }
 }
