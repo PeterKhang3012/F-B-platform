@@ -5,13 +5,19 @@ import java.net.URI
 import org.json.JSONObject
 
 internal class OwnerApi(url: String) {
-    val base = URI.create(url.trim().trimEnd('/')).also {
-        require(it.scheme in listOf("http", "https") && it.host != null && it.userInfo == null &&
-            it.query == null && it.fragment == null) { "Địa chỉ máy chủ không hợp lệ" }
-        require(it.scheme == "https" || it.host in listOf("10.0.2.2", "127.0.0.1", "localhost")) {
-            "Dùng HTTPS hoặc địa chỉ máy chủ demo cục bộ"
+    val base: String = run {
+        val cleanUrl = url.trim().trimEnd('/')
+        val formattedUrl = if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+            "http://$cleanUrl"
+        } else {
+            cleanUrl
         }
-    }.toString()
+        val uri = URI.create(formattedUrl)
+        require(uri.scheme in listOf("http", "https") && uri.host != null) {
+            "Địa chỉ máy chủ không hợp lệ"
+        }
+        uri.toString()
+    }
     var token: String = ""
 
     fun request(path: String, body: JSONObject? = null, method: String = if (body == null) "GET" else "POST"): JSONObject {
