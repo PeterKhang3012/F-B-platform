@@ -1,0 +1,153 @@
+package com.example.d2cplatform.ui.customer
+
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.RestaurantMenu
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.d2cplatform.data.local.AppDatabase
+import com.example.d2cplatform.data.repository.*
+import com.example.d2cplatform.ui.customer.cart.CartScreen
+import com.example.d2cplatform.ui.customer.cart.CartViewModel
+import com.example.d2cplatform.ui.customer.checkout.CheckoutScreen
+import com.example.d2cplatform.ui.customer.checkout.CheckoutViewModel
+import com.example.d2cplatform.ui.customer.history.OrderHistoryScreen
+import com.example.d2cplatform.ui.customer.history.OrderHistoryViewModel
+import com.example.d2cplatform.ui.customer.menu.MenuScreen
+import com.example.d2cplatform.ui.customer.menu.MenuViewModel
+import com.example.d2cplatform.ui.customer.tracking.OrderTrackingScreen
+import com.example.d2cplatform.ui.customer.tracking.OrderTrackingViewModel
+
+sealed class CustomerScreen(val route: String, val title: String) {
+    object Menu : CustomerScreen("customer_menu", "Thực đơn")
+    object Cart : CustomerScreen("customer_cart", "Giỏ hàng")
+    object Checkout : CustomerScreen("customer_checkout", "Thanh toán")
+    object Tracking : CustomerScreen("customer_tracking/{orderId}", "Theo dõi") {
+        fun createRoute(orderId: String) = "customer_tracking/$orderId"
+    }
+    object History : CustomerScreen("customer_history", "Lịch sử đơn")
+}
+
+@Composable
+fun CustomerMainScreen(
+    navController: NavHostController = rememberNavController()
+) {
+    val context = LocalContext.current.applicationContext
+
+    // Initialize shared Repositories & Database singletons
+    val db = remember { AppDatabase.getDatabase(context) }
+    val cartRepository = remember { CartRepository(db.cartDao()) }
+    val menuRepository = remember { MenuRepository() }
+    val shippingRepository = remember { ShippingRepository() }
+    val voucherRepository = remember { VoucherRepository() }
+    val orderRepository = remember { OrderRepository() }
+
+    // Initialize ViewModels
+    val menuViewModel = remember { MenuViewModel(menuRepository, cartRepository, orderRepository) }
+    val cartViewModel = remember { CartViewModel(cartRepository) }
+    val checkoutViewModel = remember { CheckoutViewModel(cartRepository, shippingRepository, voucherRepository, orderRepository) }
+    val historyViewModel = remember { OrderHistoryViewModel(orderRepository, cartRepository, menuRepository) }
+
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+
+    val bottomNavItems = listOf(
+        CustomerScreen.Menu to Icons.Default.RestaurantMenu,
+        CustomerScreen.History to Icons.Default.History
+    )
+
+    val showBottomBar = currentRoute in listOf(CustomerScreen.Menu.route, CustomerScreen.History.route)
+
+    Scaffold(
+        bottomBar = {
+            if (showBottomBar) {
+                NavigationBar {
+                    bottomNavItems.forEach { (screen, icon) ->
+                        NavigationBarItem(
+                            selected = (currentRoute == screen.route),
+                            onClick = {
+                                navController.navigate(screen.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            icon = { Icon(icon, contentDescription = screen.title) },
+                            label = { Text(screen.title) }
+                        )
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        NavHost(
+            navController = navController,
+            startDestination = CustomerScreen.Menu.route,
+            modifier = Modifier.padding(innerPadding)
+        ) {
+            composable(CustomerScreen.Menu.route) {
+                MenuScreen(
+                    viewModel = menuViewModel,
+                    onNavigateToCart = { navController.navigate(CustomerScreen.Cart.route) }
+                )
+            }
+
+            composable(CustomerScreen.Cart.route) {
+                CartScreen(
+                    viewModel = cartViewModel,
+                    onNavigateBack = { navController.popBackStack() },
+                    onNavigateToCheckout = { navController.navigate(CustomerScreen.Checkout.route) }
+                )
+            }
+
+            composable(CustomerScreen.Checkout.route) {
+                CheckoutScreen(
+                    viewModel = checkoutViewModel,
+                    onNavigateBack = { navController.popBackStack() },
+                    onOrderPlaced = { orderId ->
+                        navController.navigate(CustomerScreen.Tracking.createRoute(orderId)) {
+                            popUpTo(CustomerScreen.Menu.route)
+                        }
+                    }
+                )
+            }
+
+            composable(
+                route = CustomerScreen.Tracking.route,
+                arguments = listOf(navArgument("orderId") { type = NavType.StringType })
+            ) { backStackEntry ->
+                val orderId = backStackEntry.arguments?.getString("orderId") ?: ""
+                val trackingViewModel = remember(orderId) { OrderTrackingViewModel(orderId, orderRepository) }
+
+                OrderTrackingScreen(
+                    viewModel = trackingViewModel,
+                    onNavigateBack = { navController.navigate(CustomerScreen.Menu.route) }
+                )
+            }
+
+            composable(CustomerScreen.History.route) {
+                OrderHistoryScreen(
+                    viewModel = historyViewModel,
+                    onNavigateBack = { navController.popBackStack() },
+                    onNavigateToCart = { navController.navigate(CustomerScreen.Cart.route) },
+                    onNavigateToTracking = { orderId ->
+                        navController.navigate(CustomerScreen.Tracking.createRoute(orderId))
+                    }
+                )
+            }
+        }
+    }
+}
