@@ -1,12 +1,11 @@
 package com.example.d2cplatform.ui.customer
 
-import androidx.compose.foundation.layout.padding
 import android.Manifest
-import android.os.Build
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Person
@@ -15,11 +14,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -29,7 +26,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.d2cplatform.data.local.AppDatabase
-import com.example.d2cplatform.data.model.PaymentMethod
+import com.example.d2cplatform.data.model.DeliveryAddress
 import com.example.d2cplatform.data.repository.*
 import com.example.d2cplatform.ui.customer.auth.LoginScreen
 import com.example.d2cplatform.ui.customer.auth.LoginViewModel
@@ -44,6 +41,8 @@ import com.example.d2cplatform.ui.customer.menu.MenuViewModel
 import com.example.d2cplatform.ui.customer.profile.ProfileScreen
 import com.example.d2cplatform.ui.customer.tracking.OrderTrackingScreen
 import com.example.d2cplatform.ui.customer.tracking.OrderTrackingViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 sealed class CustomerScreen(val route: String, val title: String) {
     object Login : CustomerScreen("customer_login", "Đăng nhập")
@@ -75,17 +74,31 @@ fun CustomerMainScreen(
     // Initialize ViewModels
     val loginViewModel = remember { LoginViewModel() }
     val authState by loginViewModel.uiState.collectAsState()
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val messages = remember { SnackbarHostState() }
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    LaunchedEffect(authState.isLoggedIn) {
-        if (authState.isLoggedIn && Build.VERSION.SDK_INT >= 33 &&
+
+    // Đặt sẵn địa chỉ mặc định cho checkout
+    val checkoutViewModel = remember { CheckoutViewModel(cartRepository, shippingRepository, voucherRepository, orderRepository, menuRepository) }
+
+    LaunchedEffect(Unit) {
+        val defaultAddress = DeliveryAddress(
+            address = "123 Nguyễn Huệ, Quận 1, TP.HCM",
+            recipientName = "Nguyễn Văn Tân",
+            recipientPhone = "0912345678"
+        )
+        checkoutViewModel.updateAddress(defaultAddress.address)
+        checkoutViewModel.updateRecipient(defaultAddress.recipientName, defaultAddress.recipientPhone)
+    }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
-    LaunchedEffect(lifecycle, authState.isLoggedIn) {
-        if (!authState.isLoggedIn) return@LaunchedEffect
+
+    LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 orderRepository.syncStore().forEach { message ->
@@ -98,7 +111,6 @@ fun CustomerMainScreen(
 
     val menuViewModel = remember { MenuViewModel(menuRepository, cartRepository, orderRepository) }
     val cartViewModel = remember { CartViewModel(cartRepository, menuRepository) }
-    val checkoutViewModel = remember { CheckoutViewModel(cartRepository, shippingRepository, voucherRepository, orderRepository, menuRepository) }
     val historyViewModel = remember { OrderHistoryViewModel(orderRepository, cartRepository, menuRepository) }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -139,23 +151,9 @@ fun CustomerMainScreen(
     ) { innerPadding ->
         NavHost(
             navController = navController,
-            startDestination = CustomerScreen.Login.route,
+            startDestination = CustomerScreen.Menu.route, // BỎ QUA LOGIN BÊN TRONG, VÀO THẲNG MENU LUÔN!
             modifier = Modifier.padding(innerPadding)
         ) {
-            composable(CustomerScreen.Login.route) {
-                LoginScreen(
-                    viewModel = loginViewModel,
-                    onLoginSuccess = {
-                        val userAddress = loginViewModel.getDeliveryAddress()
-                        checkoutViewModel.updateAddress(userAddress.address)
-                        checkoutViewModel.updateRecipient(userAddress.recipientName, userAddress.recipientPhone)
-                        navController.navigate(CustomerScreen.Menu.route) {
-                            popUpTo(CustomerScreen.Login.route) { inclusive = true }
-                        }
-                    }
-                )
-            }
-
             composable(CustomerScreen.Menu.route) {
                 MenuScreen(
                     viewModel = menuViewModel,
@@ -169,13 +167,12 @@ fun CustomerMainScreen(
                 CartScreen(
                     viewModel = cartViewModel,
                     onNavigateBack = { navController.popBackStack() },
-                    onNavigateToCheckout = { navController.navigate(CustomerScreen.Checkout.route) },
                     onNavigateToMenu = {
                         navController.navigate(CustomerScreen.Menu.route) {
-                            popUpTo(CustomerScreen.Menu.route)
-                            launchSingleTop = true
+                            popUpTo(navController.graph.findStartDestination().id) { inclusive = true }
                         }
-                    }
+                    },
+                    onNavigateToCheckout = { navController.navigate(CustomerScreen.Checkout.route) }
                 )
             }
 
@@ -221,9 +218,9 @@ fun CustomerMainScreen(
                     authState = authState,
                     onLogout = {
                         loginViewModel.logout()
-                        navController.navigate(CustomerScreen.Login.route) {
-                            popUpTo(0) { inclusive = true } // Clear toàn bộ stack
-                        }
+                        // Khi đăng xuất, quay lại màn hình Login chung của MainActivity bằng cách finish activity
+                        // Hoặc gọi callback onSwitchRole
+                        onSwitchRole()
                     }
                 )
             }

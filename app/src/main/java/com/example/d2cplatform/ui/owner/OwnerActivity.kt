@@ -60,7 +60,8 @@ class OwnerActivity : ComponentActivity() {
     private var refreshing = false
 
     private val dashboardState = MutableStateFlow<JSONObject?>(null)
-    private val isLoggedInState = mutableStateOf(false)
+    // Bỏ qua màn hình đăng nhập thứ 2 của chủ quán
+    private val isLoggedInState = mutableStateOf(true)
     private val catalogConnected = mutableStateOf(false)
     private val dispatchError = mutableStateOf<String?>(null)
     private val errorMessageState = mutableStateOf<String?>(null)
@@ -77,6 +78,8 @@ class OwnerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Tự động kích hoạt login nội bộ để vào thẳng dashboard
+        loginWithStoreAccount("coba_owner", "123456")
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
