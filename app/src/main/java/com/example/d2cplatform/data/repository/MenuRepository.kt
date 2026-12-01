@@ -3,8 +3,16 @@ package com.example.d2cplatform.data.repository
 import com.example.d2cplatform.data.model.MenuItem
 import com.example.d2cplatform.data.model.OptionGroup
 import com.example.d2cplatform.data.model.OptionItem
+import com.example.d2cplatform.data.model.CartItem
+import com.example.d2cplatform.data.remote.StoreApi
+import com.example.d2cplatform.data.remote.ApiError
+import org.json.JSONException
+import java.io.IOException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 class MenuRepository {
 
@@ -94,9 +102,55 @@ class MenuRepository {
         )
     )
 
-    private val menuState = MutableStateFlow(mockMenu)
+    private val api = StoreApi()
+    private val refreshLock = Mutex()
+    private val menuState = MutableStateFlow<List<MenuItem>>(emptyList())
+    private val categoriesState = MutableStateFlow<List<String>>(emptyList())
+    private val statusState = MutableStateFlow<String?>("Đang tải thực đơn…")
+    private var connectedBefore = false
+
+    val categories = categoriesState.asStateFlow()
+    val status = statusState.asStateFlow()
 
     fun getMenu(): Flow<List<MenuItem>> = menuState
 
-    fun getCategories(): List<String> = listOf("Tất cả", "Món chính", "Món thêm", "Thức uống")
+    // Returns whether checkout should use the connected store instead of the local demo.
+    suspend fun refresh(): Boolean = refreshLock.withLock {
+        try {
+            val menu = api.menu()
+            connectedBefore = true
+            categoriesState.value = menu.categories
+            menuState.value = menu.items
+            statusState.value = if (menu.items.isEmpty()) "Quán chưa có món trong thực đơn" else null
+            true
+        } catch (error: IOException) {
+            statusState.value = if (connectedBefore) "Mất kết nối máy chủ. Đang hiển thị thực đơn đã tải."
+                else "Đang hiển thị thực đơn mẫu vì chưa kết nối máy chủ."
+            if (connectedBefore) throw error
+            menuState.value = mockMenu
+            categoriesState.value = mockMenu.map { it.category }.distinct()
+            false
+        } catch (error: ApiError) {
+            statusState.value = "Không tải được thực đơn từ máy chủ."
+            throw error
+        } catch (error: JSONException) {
+            statusState.value = "Dữ liệu thực đơn từ máy chủ không hợp lệ."
+            throw error
+        }
+    }
+
+    fun checkCart(cart: List<CartItem>) {
+        val menu = menuState.value.associateBy { it.id }
+        for (line in cart) {
+            val item = menu[line.menuItemId]
+            val sizeGroup = item?.optionGroups?.firstOrNull { it.isRequired }
+            val sizes = sizeGroup?.options.orEmpty()
+            val toppings = item?.optionGroups?.firstOrNull { !it.isRequired }?.options.orEmpty()
+            require(item?.isAvailable == true && item.basePrice == line.basePrice &&
+                (sizeGroup == null || line.selectedSize in sizes) &&
+                line.selectedToppings.all { it in toppings }) {
+                "${line.menuItemName} đã đổi giá hoặc không còn lựa chọn đã chọn. Vui lòng cập nhật giỏ hàng."
+            }
+        }
+    }
 }

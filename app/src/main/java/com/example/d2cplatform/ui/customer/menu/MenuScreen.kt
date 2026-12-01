@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
 import com.example.d2cplatform.data.model.MenuItem
 import com.example.d2cplatform.ui.common.PriceText
 
@@ -45,11 +46,20 @@ fun MenuScreen(
     val cartCount by viewModel.cartTotalCount.collectAsState()
     val cartTotalPrice by viewModel.cartTotalPrice.collectAsState()
 
-    var selectedCategory by remember { mutableStateOf("Tất cả") }
+    val categories by viewModel.categories.collectAsState()
+    val menuStatus by viewModel.menuStatus.collectAsState()
+    LaunchedEffect(viewModel) {
+        while (true) {
+            viewModel.refreshMenu()
+            delay(5000)
+        }
+    }
+
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
     var selectedItemForDetail by remember { mutableStateOf<MenuItem?>(null) }
 
-    val filteredItems = remember(menuItems, selectedCategory) {
-        if (selectedCategory == "Tất cả") menuItems
+    val filteredItems = remember(menuItems, selectedCategory, categories) {
+        if (selectedCategory == null || selectedCategory !in categories) menuItems
         else menuItems.filter { it.category == selectedCategory }
     }
 
@@ -210,8 +220,8 @@ fun MenuScreen(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).offset(y = (-4).dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(viewModel.categories) { category ->
-                        val isSelected = selectedCategory == category
+                    items(listOf(null) + categories) { category ->
+                        val isSelected = (selectedCategory?.takeIf { it in categories }) == category
                         Surface(
                             shape = RoundedCornerShape(24.dp),
                             color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.White,
@@ -219,7 +229,7 @@ fun MenuScreen(
                             modifier = Modifier.clickable { selectedCategory = category }
                         ) {
                             Text(
-                                text = category,
+                                text = category ?: "Tất cả",
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else Color(0xFF616161),
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -231,11 +241,15 @@ fun MenuScreen(
                 Spacer(modifier = Modifier.height(8.dp))
             }
 
+            menuStatus?.let { message ->
+                item { Text(message, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+            }
+
             // Menu Items List
             items(filteredItems) { item ->
                 MenuItemRow(
                     menuItem = item,
-                    onItemClick = { selectedItemForDetail = item }
+                    onItemClick = { if (item.isAvailable) selectedItemForDetail = item }
                 )
             }
 
@@ -246,7 +260,7 @@ fun MenuScreen(
     }
 
     // Detail BottomSheet
-    selectedItemForDetail?.let { item ->
+    selectedItemForDetail?.let { selected -> menuItems.find { it.id == selected.id && it.isAvailable } }?.let { item ->
         ItemDetailBottomSheet(
             menuItem = item,
             onDismiss = { selectedItemForDetail = null },
@@ -302,7 +316,7 @@ fun MenuItemRow(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = menuItem.name,
+                    text = menuItem.name + if (menuItem.isAvailable) "" else " · Hết hàng",
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Black,
                     color = Color(0xFF212121),

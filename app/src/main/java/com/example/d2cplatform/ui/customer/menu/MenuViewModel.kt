@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 class MenuViewModel(
     private val menuRepository: MenuRepository,
@@ -33,7 +34,17 @@ class MenuViewModel(
         initialValue = emptyList()
     )
 
-    val categories: List<String> = menuRepository.getCategories()
+    val categories = menuRepository.categories
+    val menuStatus = menuRepository.status
+
+    suspend fun refreshMenu() {
+        try {
+            menuRepository.refresh()
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            // The repository keeps the last loaded menu and exposes the connection status.
+        }
+    }
 
     val cartItems: StateFlow<List<CartItem>> = cartRepository.cartItems.stateIn(
         scope = viewModelScope,

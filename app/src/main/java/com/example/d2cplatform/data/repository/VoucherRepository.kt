@@ -2,6 +2,7 @@ package com.example.d2cplatform.data.repository
 
 import com.example.d2cplatform.data.model.Voucher
 import com.example.d2cplatform.data.model.VoucherType
+import com.example.d2cplatform.data.remote.StoreApi
 
 sealed class VoucherValidationResult {
     data class Success(val voucher: Voucher, val discountAmount: Long) : VoucherValidationResult()
@@ -43,7 +44,16 @@ class VoucherRepository {
         )
     )
 
-    fun getAvailableVouchers(): List<Voucher> = availableVouchers.filter { !it.isExpired }
+    private val api = StoreApi()
+
+    suspend fun validateStoreVoucher(code: String, subtotal: Long): VoucherValidationResult.Success {
+        val (voucher, amount) = api.validateVoucher(code, subtotal)
+        return VoucherValidationResult.Success(voucher, amount)
+    }
+
+    suspend fun redeemStoreVoucher(code: String, subtotal: Long, discount: Long, purchaseId: String) {
+        api.redeemVoucher(code, subtotal, discount, purchaseId)
+    }
 
     // Requirement 2.4: Kiểm tra áp voucher (Voucher KHÔNG được trừ vào phí giao hàng)
     fun validateVoucher(code: String, subtotal: Long): VoucherValidationResult {
@@ -52,6 +62,10 @@ class VoucherRepository {
 
         if (voucher.isExpired) {
             return VoucherValidationResult.Error("Mã giảm giá đã hết hạn sử dụng!")
+        }
+
+        if (voucher.timesUsed >= voucher.usageLimit) {
+            return VoucherValidationResult.Error("Voucher đã hết lượt!")
         }
 
         if (subtotal < voucher.minOrderAmount) {

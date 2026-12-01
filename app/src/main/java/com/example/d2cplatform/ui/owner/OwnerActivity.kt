@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.d2cplatform.data.remote.JsonApi
 import com.example.d2cplatform.ui.common.PriceText
 import com.example.d2cplatform.ui.common.PrimaryButton
 import com.example.d2cplatform.ui.common.StatusBadge
@@ -48,6 +49,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
+import java.io.IOException
 
 class OwnerActivity : ComponentActivity() {
     private val worker = Executors.newSingleThreadExecutor()
@@ -55,10 +57,12 @@ class OwnerActivity : ComponentActivity() {
     private var api: OwnerApi? = null
     private var active = false
     private var pendingRequest = false
+    private var refreshing = false
     private var pendingOrders = false
 
     private val dashboardState = MutableStateFlow<JSONObject?>(null)
     private val isLoggedInState = mutableStateOf(false)
+    private val catalogConnected = mutableStateOf(false)
     private val errorMessageState = mutableStateOf<String?>(null)
     private val isLoadingState = mutableStateOf(false)
 
@@ -107,16 +111,9 @@ class OwnerActivity : ComponentActivity() {
                                 if (minutes > 0) change("shop/mode", JSONObject().put("mode", "BUSY").put("minutes", minutes))
                                 else change("shop/mode", JSONObject().put("mode", mode))
                             },
-                            onCreateGroup = { name -> change("groups", JSONObject().put("name", name)) },
-                            onCreateVoucher = { code, desc, type, valAmount, minOrd, maxDisc ->
-                                change("vouchers", JSONObject().apply {
-                                    put("code", code)
-                                    put("description", desc)
-                                    put("type", type)
-                                    put("discountValue", valAmount)
-                                    put("minOrderAmount", minOrd)
-                                    put("maxDiscount", maxDisc)
-                                })
+                            catalogConnected = catalogConnected.value,
+                            onCatalogChange = { path, body, method, finished ->
+                                change(path, body, method, finished)
                             }
                         )
                     }
@@ -150,7 +147,7 @@ class OwnerActivity : ComponentActivity() {
         isLoadingState.value = true
         errorMessageState.value = null
 
-        val serverUrl = "http://10.0.2.2:8787"
+        val serverUrl = JsonApi.DEFAULT_URL
 
         worker.execute {
             runCatching {
@@ -164,15 +161,20 @@ class OwnerActivity : ComponentActivity() {
                     pendingRequest = false
                     isLoadingState.value = false
                     api = client
+                    catalogConnected.value = true
                     isLoggedInState.value = true
                     handler.post(poll)
                     refresh()
                 }
-            }.onFailure {
-                // Tự động kết nối tài khoản nội bộ nếu máy chủ Node.js chưa bật
+            }.onFailure { error ->
                 runOnUiThread {
                     pendingRequest = false
                     isLoadingState.value = false
+                    if (error !is IOException) {
+                        errorMessageState.value = error.message ?: "Đăng nhập thất bại"
+                        return@runOnUiThread
+                    }
+                    catalogConnected.value = false
                     val mockClient = MockOwnerApi()
                     mockClient.token = "owner_token_123"
                     api = mockClient
@@ -187,6 +189,7 @@ class OwnerActivity : ComponentActivity() {
     private fun logout() {
         if (api != null) stopService(Intent(this, OwnerOrderAlarmService::class.java))
         api = null
+        catalogConnected.value = false
         pendingOrders = false
         dashboardState.value = null
         isLoggedInState.value = false
@@ -195,15 +198,16 @@ class OwnerActivity : ComponentActivity() {
 
     private fun refresh() {
         val client = api ?: return
-        if (pendingRequest) return
-        pendingRequest = true
+        if (pendingRequest || refreshing) return
+        refreshing = true
 
         worker.execute {
             runCatching {
                 client.request("/owner/dashboard")
             }.onSuccess { data ->
                 runOnUiThread {
-                    pendingRequest = false
+                    refreshing = false
+                    if (api !== client || isDestroyed) return@runOnUiThread
                     val hasPendingOrders = data.optJSONArray("orders")?.let { arr ->
                         (0 until arr.length()).map { arr.getJSONObject(it) }.any { it.optString("status") == "PENDING" || it.optString("status") == "PLACED" }
                     } ?: false
@@ -221,29 +225,44 @@ class OwnerActivity : ComponentActivity() {
                     dashboardState.value = data
                 }
             }.onFailure {
-                runOnUiThread { pendingRequest = false }
+                runOnUiThread { refreshing = false }
             }
         }
     }
 
-    private fun change(path: String, body: JSONObject = JSONObject(), method: String = "POST") {
-        val client = api ?: return
-        if (pendingRequest) return
+    private fun change(
+        path: String,
+        body: JSONObject = JSONObject(),
+        method: String = "POST",
+        finished: ((String?) -> Unit)? = null
+    ) {
+        val client = api
+        val unavailable = when {
+            client == null -> "Vui lòng đăng nhập lại"
+            pendingRequest -> "Đang lưu thay đổi khác, vui lòng thử lại"
+            else -> null
+        }
+        if (unavailable != null || client == null) {
+            finished?.invoke(unavailable)
+            return
+        }
         pendingRequest = true
-
         worker.execute {
-            runCatching {
-                client.request("/owner/$path", body, method)
-            }.onSuccess {
-                runOnUiThread {
-                    pendingRequest = false
-                    refresh()
-                }
-            }.onFailure { error ->
-                runOnUiThread {
-                    pendingRequest = false
-                    Toast.makeText(this, error.message ?: "Lỗi xử lý", Toast.LENGTH_SHORT).show()
-                }
+            val result = runCatching { client.request("/owner/$path", body, method) }
+            runOnUiThread {
+                pendingRequest = false
+                if (isDestroyed || api !== client) return@runOnUiThread
+                result.fold(
+                    onSuccess = {
+                        finished?.invoke(null)
+                        refresh()
+                    },
+                    onFailure = { error ->
+                        val message = error.message ?: "Lỗi xử lý"
+                        if (finished != null) finished(message)
+                        else Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                    }
+                )
             }
         }
     }
@@ -258,7 +277,7 @@ fun OwnerLoginComposeScreen(
     onBackToMain: () -> Unit
 ) {
     var username by remember { mutableStateOf("coba_owner") }
-    var password by remember { mutableStateOf("123456") }
+    var password by remember { mutableStateOf("khang-demo") }
 
     Scaffold(
         topBar = {
@@ -375,7 +394,7 @@ fun OwnerLoginComposeScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OwnerDashboardComposeScreen(
+internal fun OwnerDashboardComposeScreen(
     dashboardData: JSONObject?,
     onRefresh: () -> Unit,
     onLogout: () -> Unit,
@@ -385,8 +404,8 @@ fun OwnerDashboardComposeScreen(
     onRejectOrder: (String, String) -> Unit,
     onNextStatus: (String) -> Unit,
     onChangeMode: (String, Int) -> Unit,
-    onCreateGroup: (String) -> Unit,
-    onCreateVoucher: (String, String, String, Long, Long, Long) -> Unit
+    catalogConnected: Boolean,
+    onCatalogChange: CatalogChange
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var selectedFilter by remember { mutableStateOf("Mới") }
@@ -397,13 +416,6 @@ fun OwnerDashboardComposeScreen(
 
     var showRejectDialogForOrderId by remember { mutableStateOf<String?>(null) }
     var rejectReasonText by remember { mutableStateOf("") }
-    var showCreateGroupDialog by remember { mutableStateOf(false) }
-    var newGroupName by remember { mutableStateOf("") }
-    var showCreateVoucherDialog by remember { mutableStateOf(false) }
-    var voucherCode by remember { mutableStateOf("") }
-    var voucherDesc by remember { mutableStateOf("") }
-    var voucherValue by remember { mutableStateOf("10") }
-    var voucherMinOrder by remember { mutableStateOf("100000") }
 
     Scaffold(
         topBar = {
@@ -569,77 +581,8 @@ fun OwnerDashboardComposeScreen(
                         }
                     }
                 }
-                1 -> {
-                    // Tab 2: Thực đơn & Tùy chỉnh OptionGroup (1.1 & 1.2)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("QUẢN LÝ THỰC ĐƠN & TÙY CHỈNH", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = MaterialTheme.colorScheme.secondary)
-                        IconButton(onClick = { showCreateGroupDialog = true }) {
-                            Icon(Icons.Default.Add, contentDescription = "Thêm nhóm món", tint = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-
-                    val groupsArr = dashboardData?.optJSONArray("groups")
-
-                    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text("Nhóm món đã tạo:", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            if (groupsArr == null || groupsArr.length() == 0) {
-                                Text("Chưa có nhóm món. Bấm + để tạo nhóm mới.", fontSize = 13.sp, color = Color.Gray)
-                            } else {
-                                for (i in 0 until groupsArr.length()) {
-                                    val grp = groupsArr.getJSONObject(i)
-                                    Text("• ${grp.optString("name")}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                    }
-
-                    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text("Thực đơn món ăn:", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text("• Bún Riêu Cua Trống Đồng - 45.000đ (Size: Tô lớn +15k, Topping: Chả +10k, Giò +15k)", fontSize = 13.sp)
-                            Text("• Bún Chả Cá Đà Nẵng - 50.000đ (Size: Tô lớn +15k, Topping: Chả +10k)", fontSize = 13.sp)
-                            Text("• Chả Cá Chiên Thêm - 20.000đ", fontSize = 13.sp)
-                            Text("• Giò Heo Hầm Mềm - 25.000đ", fontSize = 13.sp)
-                            Text("• Trà Đào Cam Sả - 20.000đ", fontSize = 13.sp)
-                            Text("• Nước Mía Tắc Mát Lạnh - 12.000đ", fontSize = 13.sp)
-                        }
-                    }
-                }
-                2 -> {
-                    // Tab 3: Khuyến mãi Voucher (1.3)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("QUẢN LÝ VOUCHER KHUYẾN MÃI", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = MaterialTheme.colorScheme.secondary)
-                        Button(onClick = { showCreateVoucherDialog = true }) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Tạo Voucher")
-                        }
-                    }
-
-                    val vouchersArr = dashboardData?.optJSONArray("vouchers")
-                    if (vouchersArr == null || vouchersArr.length() == 0) {
-                        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Text("Mã Voucher có sẵn trong hệ thống:", fontWeight = FontWeight.Bold)
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text("1. GIAM10 - Giảm 10% cho đơn từ 100.000đ (Tối đa 30.000đ)", fontSize = 13.sp)
-                                Text("2. ANNGON20K - Giảm 20.000đ cho đơn từ 80.000đ", fontSize = 13.sp)
-                                Text("3. VIP50K - Giảm 50.000đ cho đơn từ 200.000đ", fontSize = 13.sp)
-                            }
-                        }
-                    }
-                }
+                1 -> OwnerMenu(dashboardData, catalogConnected, onCatalogChange)
+                2 -> OwnerVouchers(dashboardData, catalogConnected, onCatalogChange)
                 3 -> {
                     // Tab 4: Cài Đặt Trạng Thái Quán (3.4)
                     Text("CÀI ĐẶT TRẠNG THÁI & LỊCH QUÁN", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = MaterialTheme.colorScheme.secondary)
@@ -778,85 +721,7 @@ fun OwnerDashboardComposeScreen(
         )
     }
 
-    // Create Group Dialog
-    if (showCreateGroupDialog) {
-        AlertDialog(
-            onDismissRequest = { showCreateGroupDialog = false },
-            title = { Text("Tạo nhóm thực đơn mới") },
-            text = {
-                OutlinedTextField(
-                    value = newGroupName,
-                    onValueChange = { newGroupName = it },
-                    label = { Text("Tên nhóm (vd: Món đặc biệt)") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    if (newGroupName.isNotBlank()) {
-                        onCreateGroup(newGroupName)
-                        newGroupName = ""
-                        showCreateGroupDialog = false
-                    }
-                }) {
-                    Text("Lưu nhóm")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCreateGroupDialog = false }) {
-                    Text("Hủy")
-                }
-            }
-        )
-    }
 
-    // Create Voucher Dialog
-    if (showCreateVoucherDialog) {
-        AlertDialog(
-            onDismissRequest = { showCreateVoucherDialog = false },
-            title = { Text("Tạo Voucher Khuyến Mãi") },
-            text = {
-                Column {
-                    OutlinedTextField(
-                        value = voucherCode,
-                        onValueChange = { voucherCode = it.uppercase() },
-                        label = { Text("Mã Voucher (vd: KHuyenMai50)") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = voucherDesc,
-                        onValueChange = { voucherDesc = it },
-                        label = { Text("Mô tả") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = voucherValue,
-                        onValueChange = { voucherValue = it },
-                        label = { Text("Mức giảm (% hoặc số tiền VND)") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val valL = voucherValue.toLongOrNull() ?: 10L
-                    val minL = voucherMinOrder.toLongOrNull() ?: 100000L
-                    onCreateVoucher(voucherCode, voucherDesc, "PERCENT", valL, minL, 30000L)
-                    showCreateVoucherDialog = false
-                    voucherCode = ""
-                }) {
-                    Text("Tạo Voucher")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCreateVoucherDialog = false }) {
-                    Text("Hủy")
-                }
-            }
-        )
-    }
 }
 
 @Composable

@@ -2,57 +2,24 @@ package com.example.d2cplatform.ui.owner
 
 import com.example.d2cplatform.data.model.OrderStatus
 import com.example.d2cplatform.data.repository.OrderRepository
-import java.net.HttpURLConnection
-import java.net.URI
+import com.example.d2cplatform.data.remote.ApiError
+import com.example.d2cplatform.data.remote.JsonApi
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal open class OwnerApi(url: String) {
-    val base: String = run {
-        val cleanUrl = url.trim().trimEnd('/')
-        val formattedUrl = if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
-            "http://$cleanUrl"
-        } else {
-            cleanUrl
-        }
-        val uri = URI.create(formattedUrl)
-        require(uri.scheme in listOf("http", "https") && uri.host != null) {
-            "Địa chỉ máy chủ không hợp lệ"
-        }
-        uri.toString()
-    }
-    var token: String = ""
+internal typealias OwnerApi = JsonApi
+internal typealias OwnerApiError = ApiError
 
-    open fun request(path: String, body: JSONObject? = null, method: String = if (body == null) "GET" else "POST"): JSONObject {
-        val connection = URI(base + path).toURL().openConnection() as HttpURLConnection
-        try {
-            connection.requestMethod = method
-            connection.connectTimeout = 4000
-            connection.readTimeout = 5000
-            connection.instanceFollowRedirects = false
-            if (token.isNotEmpty()) connection.setRequestProperty("Authorization", "Bearer $token")
-            if (body != null) {
-                connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json")
-                connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            }
-            val status = connection.responseCode
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val result = stream?.bufferedReader(Charsets.UTF_8)?.use { JSONObject(it.readText()) } ?: JSONObject()
-            if (status !in 200..299) throw OwnerApiError(status, result.optString("error", "Lỗi HTTP $status"))
-            return result
-        } finally {
-            connection.disconnect()
-        }
-    }
-}
-
-internal class MockOwnerApi : OwnerApi("http://10.0.2.2:8787") {
+internal class MockOwnerApi : OwnerApi(JsonApi.DEFAULT_URL) {
     private var isBusy = false
     private var isOpen = true
 
     override fun request(path: String, body: JSONObject?, method: String): JSONObject {
         if (path == "/owner/login") return JSONObject().put("token", "mock_token")
+
+        if (path.split('/').getOrNull(2) in listOf("groups", "items", "vouchers")) {
+            throw OwnerApiError(503, "Kết nối máy chủ để quản lý thực đơn và voucher")
+        }
 
         val orderRepo = OrderRepository.instance
 
@@ -164,5 +131,3 @@ internal class MockOwnerApi : OwnerApi("http://10.0.2.2:8787") {
         return JSONObject().put("success", true)
     }
 }
-
-internal class OwnerApiError(val status: Int, message: String) : IllegalStateException(message)

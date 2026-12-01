@@ -38,7 +38,7 @@ class OrderRepository {
         storeStatusState.value = ShopStatus(isOpen = isOpen, isBusy = isBusy, busyUntilMessage = busyMsg)
     }
 
-    suspend fun placeOrder(order: Order): Result<Order> {
+    suspend fun placeOrder(order: Order, beforePlacement: suspend () -> Unit = {}): Result<Order> {
         val store = storeStatusState.value
         if (!store.isOpen) {
             return Result.failure(Exception("Quán hiện đang ĐÓNG CỬA! Vui lòng quay lại sau."))
@@ -58,6 +58,7 @@ class OrderRepository {
             createdAt = System.currentTimeMillis()
         )
 
+        beforePlacement()
         val updated = listOf(newOrder) + ordersState.value
         ordersState.value = updated
 

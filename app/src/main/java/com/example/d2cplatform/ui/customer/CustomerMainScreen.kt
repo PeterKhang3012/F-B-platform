@@ -67,7 +67,7 @@ fun CustomerMainScreen(
 
     val menuViewModel = remember { MenuViewModel(menuRepository, cartRepository, orderRepository) }
     val cartViewModel = remember { CartViewModel(cartRepository) }
-    val checkoutViewModel = remember { CheckoutViewModel(cartRepository, shippingRepository, voucherRepository, orderRepository) }
+    val checkoutViewModel = remember { CheckoutViewModel(cartRepository, shippingRepository, voucherRepository, orderRepository, menuRepository) }
     val historyViewModel = remember { OrderHistoryViewModel(orderRepository, cartRepository, menuRepository) }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()

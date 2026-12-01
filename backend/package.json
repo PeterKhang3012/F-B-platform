@@ -5,7 +5,7 @@
   "scripts": {
     "start": "node server.mjs",
     "dev": "node server.mjs",
-    "test": "node --test owner.test.mjs"
+    "test": "node --test \"*.test.mjs\""
   },
   "engines": { "node": ">=22" },
   "dependencies": { "express": "^5.1.0" }

@@ -4,7 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.d2cplatform.data.model.*
 import com.example.d2cplatform.data.repository.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
+import java.util.UUID
 import kotlinx.coroutines.launch
 
 data class CheckoutUiState(
@@ -15,6 +17,8 @@ data class CheckoutUiState(
     val voucherCode: String = "",
     val appliedVoucher: Voucher? = null,
     val discountAmount: Long = 0L,
+    val isValidatingVoucher: Boolean = false,
+    val usesStoreVoucher: Boolean = false,
     val voucherErrorMessage: String? = null,
     val paymentMethod: PaymentMethod = PaymentMethod.COD,
     val isPlacingOrder: Boolean = false,
@@ -26,7 +30,8 @@ class CheckoutViewModel(
     private val cartRepository: CartRepository,
     private val shippingRepository: ShippingRepository,
     private val voucherRepository: VoucherRepository,
-    private val orderRepository: OrderRepository
+    private val orderRepository: OrderRepository,
+    private val menuRepository: MenuRepository
 ) : ViewModel() {
 
     val cartItems: StateFlow<List<CartItem>> = cartRepository.cartItems.stateIn(
@@ -45,8 +50,6 @@ class CheckoutViewModel(
 
     private val _uiState = MutableStateFlow(CheckoutUiState())
     val uiState: StateFlow<CheckoutUiState> = _uiState.asStateFlow()
-
-    val availableVouchers: List<Voucher> = voucherRepository.getAvailableVouchers()
 
     init {
         calculateShippingQuote(_uiState.value.address.address)
@@ -69,48 +72,43 @@ class CheckoutViewModel(
                     isCalculatingShipping = false
                 )
             }
-            revalidateVoucherIfApplied()
         }
     }
 
     fun applyVoucher(code: String) {
-        val currentSubtotal = subtotal.value
-        when (val result = voucherRepository.validateVoucher(code, currentSubtotal)) {
-            is VoucherValidationResult.Success -> {
+        if (_uiState.value.isPlacingOrder || _uiState.value.isValidatingVoucher) return
+        _uiState.update { it.copy(isValidatingVoucher = true, voucherErrorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val connected = menuRepository.refresh()
+                val currentSubtotal = subtotal.value
+                val result = if (connected) voucherRepository.validateStoreVoucher(code, currentSubtotal)
+                    else voucherRepository.validateVoucher(code, currentSubtotal)
                 _uiState.update {
-                    it.copy(
-                        voucherCode = code,
-                        appliedVoucher = result.voucher,
-                        discountAmount = result.discountAmount,
-                        voucherErrorMessage = null
-                    )
+                    when (result) {
+                        is VoucherValidationResult.Success -> it.copy(
+                            voucherCode = result.voucher.code,
+                            appliedVoucher = result.voucher,
+                            discountAmount = result.discountAmount,
+                            usesStoreVoucher = connected
+                        )
+                        is VoucherValidationResult.Error -> it.copy(voucherErrorMessage = result.reason)
+                    }
                 }
-            }
-            is VoucherValidationResult.Error -> {
-                _uiState.update {
-                    it.copy(
-                        voucherErrorMessage = result.reason
-                    )
-                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                _uiState.update { it.copy(voucherErrorMessage = error.message ?: "Không kiểm tra được voucher") }
+            } finally {
+                _uiState.update { it.copy(isValidatingVoucher = false) }
             }
         }
     }
 
     fun removeVoucher() {
+        if (_uiState.value.isPlacingOrder) return
         _uiState.update {
-            it.copy(
-                voucherCode = "",
-                appliedVoucher = null,
-                discountAmount = 0L,
-                voucherErrorMessage = null
-            )
-        }
-    }
-
-    private fun revalidateVoucherIfApplied() {
-        val currentCode = _uiState.value.voucherCode
-        if (currentCode.isNotEmpty()) {
-            applyVoucher(currentCode)
+            it.copy(voucherCode = "", appliedVoucher = null, discountAmount = 0L,
+                usesStoreVoucher = false, voucherErrorMessage = null)
         }
     }
 
@@ -119,64 +117,76 @@ class CheckoutViewModel(
     }
 
     fun placeOrder() {
+        val checkout = _uiState.value
+        val items = cartItems.value
+        if (items.isEmpty() || checkout.isPlacingOrder || checkout.isValidatingVoucher) return
+        _uiState.update { it.copy(isPlacingOrder = true, errorMessage = null, orderPlacedSuccess = null) }
+
         viewModelScope.launch {
-            val items = cartItems.value
-            if (items.isEmpty()) return@launch
+            val currentSubtotal = items.sumOf { it.totalPrice }
+            val total = (currentSubtotal - checkout.discountAmount).coerceAtLeast(0L) + checkout.shippingFee
+            val paidOnline = checkout.paymentMethod == PaymentMethod.ONLINE_SANDBOX
+            var refundWallet = false
+            try {
+                val connected = menuRepository.refresh()
+                menuRepository.checkCart(items)
+                if (checkout.appliedVoucher != null) {
+                    require(connected == checkout.usesStoreVoucher) {
+                        "Kết nối thực đơn đã thay đổi. Vui lòng áp dụng lại voucher."
+                    }
+                    if (!connected) {
+                        val result = voucherRepository.validateVoucher(checkout.voucherCode, currentSubtotal)
+                        require(result is VoucherValidationResult.Success && result.discountAmount == checkout.discountAmount) {
+                            "Mức giảm đã thay đổi. Vui lòng áp dụng lại voucher."
+                        }
+                    }
+                }
+                if (paidOnline) {
+                    check(UserSession.deduct(total)) {
+                        "Số dư ví không đủ (${UserSession.walletBalance.value}đ). Vui lòng nạp thêm hoặc chọn COD!"
+                    }
+                    refundWallet = true
+                }
 
-            _uiState.update { it.copy(isPlacingOrder = true, errorMessage = null) }
-
-            val currentSubtotal = subtotal.value
-            val currentShippingFee = _uiState.value.shippingFee
-            val currentDiscount = _uiState.value.discountAmount
-
-            val total = (currentSubtotal - currentDiscount).coerceAtLeast(0L) + currentShippingFee
-
-            // LOGIC KIỂM TRA & TRỪ TIỀN ATOMIC (CHỐNG RACE CONDITION)
-            if (_uiState.value.paymentMethod == PaymentMethod.ONLINE_SANDBOX) {
-                // Sử dụng hàm deduct để vừa kiểm tra vừa trừ tiền cùng 1 lúc cho an toàn tuyệt đối
-                val isDeducted = UserSession.deduct(total)
-                if (!isDeducted) {
-                    _uiState.update {
-                        it.copy(
-                            isPlacingOrder = false,
-                            errorMessage = "Số dư ví không đủ (${UserSession.walletBalance.value}đ). Vui lòng nạp thêm hoặc chọn COD!"
+                val order = Order(
+                    items = items,
+                    deliveryAddress = checkout.address,
+                    subtotal = currentSubtotal,
+                    shippingFee = checkout.shippingFee,
+                    voucherCode = checkout.voucherCode.ifEmpty { null },
+                    discountAmount = checkout.discountAmount,
+                    totalAmount = total,
+                    codAmount = if (paidOnline) 0L else total,
+                    paymentMethod = checkout.paymentMethod,
+                    isPaid = paidOnline,
+                    status = OrderStatus.PLACED
+                )
+                val purchaseId = UUID.randomUUID().toString()
+                val placedOrder = orderRepository.placeOrder(order) {
+                    if (checkout.usesStoreVoucher) {
+                        voucherRepository.redeemStoreVoucher(
+                            checkout.voucherCode, currentSubtotal, checkout.discountAmount, purchaseId
                         )
                     }
-                    return@launch
+                }.getOrThrow()
+                refundWallet = false
+                cartRepository.clearCart()
+                _uiState.update {
+                    it.copy(orderPlacedSuccess = placedOrder, voucherCode = "", appliedVoucher = null,
+                        discountAmount = 0L, usesStoreVoucher = false)
                 }
+            } catch (error: Exception) {
+                if (refundWallet) UserSession.refund(total)
+                if (error is CancellationException) throw error
+                _uiState.update { it.copy(errorMessage = error.message ?: "Không đặt được đơn hàng") }
+            } finally {
+                _uiState.update { it.copy(isPlacingOrder = false) }
             }
-
-            val codAmount = if (_uiState.value.paymentMethod == PaymentMethod.COD) total else 0L
-
-            val orderToPlace = Order(
-                items = items,
-                deliveryAddress = _uiState.value.address,
-                subtotal = currentSubtotal,
-                shippingFee = currentShippingFee,
-                voucherCode = _uiState.value.voucherCode.ifEmpty { null },
-                discountAmount = currentDiscount,
-                totalAmount = total,
-                codAmount = codAmount,
-                paymentMethod = _uiState.value.paymentMethod,
-                isPaid = (_uiState.value.paymentMethod == PaymentMethod.ONLINE_SANDBOX),
-                status = OrderStatus.PLACED
-            )
-
-            val result = orderRepository.placeOrder(orderToPlace)
-            result.fold(
-                onSuccess = { placedOrder ->
-                    cartRepository.clearCart()
-                    _uiState.update { it.copy(isPlacingOrder = false, orderPlacedSuccess = placedOrder) }
-                },
-                onFailure = { error ->
-                    // LOGIC HOÀN TIỀN KHI LỖI: Nếu quán đang Đóng cửa/Bận -> Đặt lỗi -> Hoàn lại ngay tiền vào ví!
-                    if (_uiState.value.paymentMethod == PaymentMethod.ONLINE_SANDBOX) {
-                        UserSession.refund(total)
-                    }
-                    _uiState.update { it.copy(isPlacingOrder = false, errorMessage = error.message) }
-                }
-            )
         }
+    }
+
+    fun clearPlacedOrder() {
+        _uiState.update { it.copy(orderPlacedSuccess = null) }
     }
 
     fun clearErrorMessage() {

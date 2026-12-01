@@ -42,6 +42,7 @@ fun CheckoutScreen(
     LaunchedEffect(uiState.orderPlacedSuccess) {
         uiState.orderPlacedSuccess?.let { order ->
             Toast.makeText(context, "Đặt hàng thành công! Mã đơn: ${order.id}", Toast.LENGTH_LONG).show()
+            viewModel.clearPlacedOrder()
             onOrderPlaced(order.id)
         }
     }
@@ -74,7 +75,7 @@ fun CheckoutScreen(
                 Column(modifier = Modifier.padding(16.dp)) {
                     Button(
                         onClick = { viewModel.placeOrder() },
-                        enabled = cartItems.isNotEmpty() && !uiState.isPlacingOrder,
+                        enabled = cartItems.isNotEmpty() && !uiState.isPlacingOrder && !uiState.isValidatingVoucher && !uiState.isCalculatingShipping,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
@@ -186,7 +187,11 @@ fun CheckoutScreen(
                                 singleLine = true
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Button(onClick = { viewModel.applyVoucher(inputVoucherCode) }) {
+                            Button(
+                                onClick = { viewModel.applyVoucher(inputVoucherCode) },
+                                enabled = inputVoucherCode.isNotBlank() &&
+                                    !uiState.isValidatingVoucher && !uiState.isPlacingOrder
+                            ) {
                                 Text("Áp dụng")
                             }
                         }

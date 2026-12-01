@@ -18,6 +18,11 @@ Mở bản debug trên Android Emulator. Chọn **Chủ quán**, giữ địa ch
 
 Backend tự tạo hai đơn demo khi chưa có file dữ liệu. Mọi thay đổi được lưu trong `backend/owner-state.json` khi chạy theo hướng dẫn trên. Có thể chỉ định `OWNER_STATE_FILE` trỏ đến một file mới để chạy lại từ dữ liệu ban đầu.
 
+Để thử mục 1, giữ backend đang chạy trong lúc đổi vai trò. Trong **Chủ quán → Thực đơn**, tạo nhóm rồi thêm món vào nhóm đó, nhập ít nhất một size (ví dụ `Thường=0, Lớn=10000`). Có thể bỏ trống topping hoặc nhập `Thêm chả=5000`; thêm `=hết` để tắt riêng topping. Vai trò **Khách hàng** đọc cùng menu qua `GET /menu` và tự tải lại khi mở thực đơn. Nếu backend chưa kết nối, app hiển thị menu mẫu và khóa chỉnh thực đơn/voucher phía Chủ quán.
+
+Trong **Chủ quán → Voucher**, đặt loại giảm, đơn tối thiểu, ngày cuối còn hạn (giờ Việt Nam) và giới hạn lượt dùng. Ở **Khách hàng → Thanh toán**, nhập mã để backend kiểm tra trên tổng tiền món. Trong chế độ demo, backend tính một lượt khi app xác nhận đặt đơn với voucher. Để kiểm tra hết lượt, đặt giới hạn là 1, đặt đơn một lần rồi thử áp mã lại. Khi tắt demo, việc ghi nhận lượt qua `/vouchers/redeem` cần token tích hợp từ backend tin cậy; không đưa token vào app. Luồng tạo đơn Android hiện vẫn dùng dữ liệu demo và Firestore như trước.
+
+
 ```bash
 # Từ thư mục gốc
 npm --prefix backend test

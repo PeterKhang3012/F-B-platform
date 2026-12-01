@@ -34,8 +34,8 @@ fun ItemDetailBottomSheet(
     val sizeGroup = menuItem.optionGroups.find { it.isRequired }
     val toppingGroup = menuItem.optionGroups.find { !it.isRequired }
 
-    var selectedSize by remember { mutableStateOf(sizeGroup?.options?.firstOrNull()) }
-    var selectedToppings by remember { mutableStateOf<Set<OptionItem>>(emptySet()) }
+    var selectedSize by remember(sizeGroup) { mutableStateOf(sizeGroup?.options?.firstOrNull()) }
+    var selectedToppings by remember(toppingGroup) { mutableStateOf<Set<OptionItem>>(emptySet()) }
     var note by remember { mutableStateOf("") }
     var quantity by remember { mutableIntStateOf(1) }
 

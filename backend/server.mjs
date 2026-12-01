@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { advanceDelivery, deliveryStatuses, coordinates, integer, reject, scheduleEntry, shopStatus, text } from './domain.mjs'
 import { HttpShippingProvider, MockShippingProvider } from './shipping.mjs'
 import { integrationsFromEnvironment } from './integrations.mjs'
+import { voucherCode, voucherDiscount, voucherFields } from './vouchers.mjs'
 
 const demo = process.env.OWNER_DEMO !== '0'
 const password = process.env.OWNER_PASSWORD || 'khang-demo'
@@ -44,6 +45,9 @@ try {
   if (error.code !== 'ENOENT') throw error
   state = seed()
 }
+
+state.vouchers ??= []
+state.voucherRedemptions ??= []
 
 const legacyStatuses = { PREPARING: 'CONFIRMED', DISPATCHED: 'FINDING_DRIVER' }
 for (const row of [...state.orders, ...state.events]) {
@@ -184,6 +188,43 @@ async function route(req) {
   const now = Date.now()
 
   if (url.pathname === '/health' && method === 'GET') return { ok: true }
+  if (url.pathname === '/menu' && method === 'GET') {
+    return { groups: state.groups, items: state.items }
+  }
+  if (['/vouchers/validate', '/vouchers/redeem'].includes(url.pathname) && method === 'POST') {
+    const redeem = url.pathname === '/vouchers/redeem'
+    if (redeem && !demo && !secureEquals(bearer(req), integrationToken)) {
+      reject('Chưa xác thực tích hợp', 401)
+    }
+    const body = await json(req)
+    const code = voucherCode(body.code)
+    const subtotal = integer(body.subtotal, 'Tổng tiền món')
+    const purchaseId = redeem ? text(body.purchaseId, 'Mã giao dịch', 100) : null
+    const expectedDiscount = redeem ? integer(body.expectedDiscount, 'Tiền giảm') : null
+    const receipt = redeem && state.voucherRedemptions.find(row => row.purchaseId === purchaseId)
+    if (receipt) {
+      if (receipt.code !== code || receipt.subtotal !== subtotal || receipt.discountAmount !== expectedDiscount) {
+        reject('Mã giao dịch đã được sử dụng', 409)
+      }
+      return receipt
+    }
+    const voucher = state.vouchers.find(row => row.code === code)
+    if (!voucher) reject('Mã voucher không tồn tại', 404)
+    const discountAmount = voucherDiscount(voucher, subtotal, Date.now())
+    if (!redeem) return { voucher, discountAmount }
+    if (discountAmount !== expectedDiscount) reject('Mức giảm đã thay đổi. Vui lòng áp dụng lại mã.', 409)
+    const redemption = { purchaseId, code, subtotal, discountAmount }
+    voucher.timesUsed++
+    state.voucherRedemptions.push(redemption)
+    try {
+      save()
+    } catch (error) {
+      state.voucherRedemptions.pop()
+      voucher.timesUsed--
+      throw error
+    }
+    return redemption
+  }
   if (url.pathname === '/owner/login' && method === 'POST') {
     const body = await json(req)
     if (!secureEquals(body.password, password)) reject('Sai mật khẩu chủ quán', 401)
@@ -262,7 +303,7 @@ async function route(req) {
   if (resource === 'dashboard' && method === 'GET') {
     return {
       shop: { ...state.shop, status: shopStatus(state.shop, now) },
-      groups: state.groups, items: state.items, demo,
+      groups: state.groups, items: state.items, vouchers: state.vouchers, demo,
       orders: state.orders.map(order => ({
         ...ownerOrderView(order), late: deliveryStatuses.includes(order.status) && order.status !== 'DELIVERED'
           && now - order.createdAt >= 45 * 60_000,
@@ -301,6 +342,25 @@ async function route(req) {
     save()
     return state.shop
   }
+  if (resource === 'vouchers' && !action) {
+    if (method === 'DELETE' && id) {
+      const row = matching(id, state.vouchers)
+      state.vouchers.splice(state.vouchers.indexOf(row), 1)
+      save()
+      return { ok: true }
+    }
+    if (method === 'POST') {
+      const fields = voucherFields(await json(req))
+      const existing = id && matching(id, state.vouchers)
+      if (state.vouchers.some(row => row.id !== id && row.code === fields.code)) reject('Mã voucher đã tồn tại', 409)
+      if (existing && fields.usageLimit < existing.timesUsed) reject('Giới hạn thấp hơn số lượt đã dùng', 409)
+      const row = { ...fields, id: existing ? existing.id : randomUUID(), timesUsed: existing ? existing.timesUsed : 0 }
+      if (existing) Object.assign(existing, row)
+      else state.vouchers.push(row)
+      save()
+      return row
+    }
+  }
   if (resource === 'groups' || resource === 'items') {
     const list = state[resource]
     if (method === 'DELETE' && id) {
@@ -313,6 +373,9 @@ async function route(req) {
     if (method === 'POST') {
       const body = await json(req)
       const row = { id: id ? matching(id, list).id : randomUUID(), name: text(body.name, 'Tên') }
+      if (resource === 'groups' && list.some(group => group.id !== row.id && group.name.toLowerCase() === row.name.toLowerCase())) {
+        reject('Tên nhóm đã tồn tại', 409)
+      }
       if (resource === 'items') {
         row.groupId = matching(body.groupId, state.groups).id
         row.price = integer(body.price, 'Giá món')
