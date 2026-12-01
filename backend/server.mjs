@@ -30,7 +30,7 @@ function seed() {
       overrides: {},
     },
     groups: [], items: [], events: [],
-    orders: demo ? ['COD', 'ONLINE'].map((payment, index) => ({
+    orders: demo && process.env.OWNER_SEED_ORDERS !== '0' ? ['COD', 'ONLINE'].map((payment, index) => ({
       id: 'demo-' + (index + 1), status: 'PENDING', payment, paid: payment === 'ONLINE',
       total: 70000, address: '25 Lê Lợi, TP.HCM', note: 'Gọi khi đến', createdAt: now, updatedAt: now,
       lines: [{ name: 'Bún riêu', size: 'Tô lớn', toppings: ['Thêm chả'], quantity: 1, note: 'Dị ứng đậu phộng' }],
@@ -96,7 +96,7 @@ function event(order, type, data = {}) {
 }
 
 function ownerOrderView(order) {
-  const { customerToken, paymentReference, ...visible } = order
+  const { customerKey, customerToken, paymentReference, ...visible } = order
   return visible
 }
 
@@ -181,6 +181,38 @@ async function ownerOrderAction(order, action, body) {
   return order
 }
 
+function newOrder(body, orderId, now) {
+  if (shopStatus(state.shop, now) !== 'OPEN') reject('Quán chưa nhận đơn', 409)
+  if (!Array.isArray(body.lines) || !body.lines.length || body.lines.length > 100) reject('Thiếu dòng món')
+  if (!['COD', 'ONLINE'].includes(body.payment) || (body.payment === 'ONLINE' && body.paid !== true)) {
+    reject('Trạng thái thanh toán không hợp lệ')
+  }
+  const lines = body.lines.map(line => ({
+    name: text(line?.name, 'Tên món'), size: text(line?.size, 'Kích cỡ'),
+    toppings: options(Array.isArray(line?.toppings) ? line.toppings.map(name => ({ name, surcharge: 0 })) : null, 'Món thêm', 0).map(row => row.name),
+    quantity: integer(line?.quantity, 'Số lượng', 1, 100), note: String(line?.note ?? '').slice(0, 500),
+  }))
+  const order = {
+    id: orderId, status: 'PENDING', payment: body.payment, paid: body.payment === 'ONLINE',
+    total: integer(body.total, 'Tổng tiền'), address: text(body.address, 'Địa chỉ giao', 500),
+    note: String(body.note ?? '').slice(0, 500), lines, createdAt: now, updatedAt: now,
+  }
+  if (body.customerToken) order.customerToken = text(body.customerToken, 'FCM token', 4096)
+  if (body.paymentReference) order.paymentReference = text(body.paymentReference, 'Mã thanh toán', 500)
+  if (body.deliveryCoordinates) {
+    order.deliveryCoordinates = coordinates(body.deliveryCoordinates.latitude, body.deliveryCoordinates.longitude)
+  }
+  return order
+}
+
+function customerOrderView(order) {
+  const confirmed = state.events.some(entry => entry.orderId === order.id && entry.status === 'CONFIRMED')
+  return {
+    id: order.id, status: order.status, confirmed, updatedAt: order.updatedAt,
+    reason: order.reason, refundStatus: order.refundStatus, driver: order.driver,
+  }
+}
+
 async function route(req) {
   const url = new URL(req.url, 'http://localhost')
   const [area, resource, id, action] = url.pathname.split('/').slice(1).map(decodeURIComponent)
@@ -188,6 +220,50 @@ async function route(req) {
   const now = Date.now()
 
   if (url.pathname === '/health' && method === 'GET') return { ok: true }
+  if (url.pathname === '/shop/status' && method === 'GET') {
+    const status = shopStatus(state.shop, now)
+    return { status, busyUntil: status === 'BUSY' ? state.shop.busyUntil : 0 }
+  }
+  if (demo && area === 'customer' && resource === 'orders' && !action) {
+    const key = text(bearer(req), 'Khóa đơn', 100)
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(key)) reject('Khóa đơn không hợp lệ', 401)
+    if (method === 'GET' && id) {
+      const order = state.orders.find(row => row.id === id && secureEquals(key, row.customerKey))
+      if (!order) reject('Không tìm thấy đơn', 404)
+      return customerOrderView(order)
+    }
+    if (method === 'POST' && !id) {
+      const body = await json(req)
+      const orderId = text(body.id, 'Mã đơn', 100)
+      const existing = state.orders.find(row => row.id === orderId)
+      if (existing) {
+        if (!secureEquals(key, existing.customerKey)) reject('Mã đơn đã được sử dụng', 409)
+        return customerOrderView(existing)
+      }
+
+      const order = newOrder(body, orderId, Date.now())
+      const subtotal = integer(body.subtotal, 'Tổng tiền món')
+      const fee = integer(body.shippingFee, 'Phí giao hàng')
+      const discount = integer(body.discountAmount, 'Giảm giá')
+      const voucher = body.voucherCode && state.vouchers.find(row => row.code === voucherCode(body.voucherCode))
+      if (body.voucherCode && !voucher) reject('Mã voucher không tồn tại', 404)
+      const amount = voucher ? voucherDiscount(voucher, subtotal, Date.now()) : 0
+      if (discount !== amount || order.total !== subtotal - amount + fee) {
+        reject('Tổng tiền hoặc mức giảm đã đổi. Vui lòng kiểm tra lại giỏ hàng.', 409)
+      }
+      order.customerKey = key
+      if (voucher) voucher.timesUsed++
+      state.orders.unshift(order)
+      try {
+        save()
+      } catch (error) {
+        state.orders.shift()
+        if (voucher) voucher.timesUsed--
+        throw error
+      }
+      return customerOrderView(order)
+    }
+  }
   if (url.pathname === '/menu' && method === 'GET') {
     return { groups: state.groups, items: state.items }
   }
@@ -267,26 +343,7 @@ async function route(req) {
       const orderId = text(body.id, 'Mã đơn', 100)
       const existing = state.orders.find(order => order.id === orderId)
       if (existing) return existing
-      if (shopStatus(state.shop, now) !== 'OPEN') reject('Quán chưa nhận đơn', 409)
-      if (!Array.isArray(body.lines) || !body.lines.length || body.lines.length > 100) reject('Thiếu dòng món')
-      if (!['COD', 'ONLINE'].includes(body.payment) || (body.payment === 'ONLINE' && body.paid !== true)) {
-        reject('Trạng thái thanh toán không hợp lệ')
-      }
-      const lines = body.lines.map(line => ({
-        name: text(line?.name, 'Tên món'), size: text(line?.size, 'Kích cỡ'),
-        toppings: options(Array.isArray(line?.toppings) ? line.toppings.map(name => ({ name, surcharge: 0 })) : null, 'Món thêm', 0).map(row => row.name),
-        quantity: integer(line?.quantity, 'Số lượng', 1, 100), note: String(line?.note ?? '').slice(0, 500),
-      }))
-      const order = {
-        id: orderId, status: 'PENDING', payment: body.payment, paid: body.payment === 'ONLINE',
-        total: integer(body.total, 'Tổng tiền'), address: text(body.address, 'Địa chỉ giao', 500),
-        note: String(body.note ?? '').slice(0, 500), lines, createdAt: now, updatedAt: now,
-      }
-      if (body.customerToken) order.customerToken = text(body.customerToken, 'FCM token', 4096)
-      if (body.paymentReference) order.paymentReference = text(body.paymentReference, 'Mã thanh toán', 500)
-      if (body.deliveryCoordinates) {
-        order.deliveryCoordinates = coordinates(body.deliveryCoordinates.latitude, body.deliveryCoordinates.longitude)
-      }
+      const order = newOrder(body, orderId, Date.now())
       state.orders.unshift(order)
       save()
       return order

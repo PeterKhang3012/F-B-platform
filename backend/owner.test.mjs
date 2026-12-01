@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { test } from 'node:test'
-import { advanceDelivery, shopStatus } from './domain.mjs'
+import { advanceDelivery, localTime, shopStatus } from './domain.mjs'
 import { MockShippingProvider } from './shipping.mjs'
 
 test('driver assignment preserves the v2 order state', () => {
@@ -36,7 +37,7 @@ test('mock returns dispatch contract with COD and both addresses', async () => {
   assert.ok(shipment.driver.plate)
 })
 
-async function startOwnerApi(t, { initialState, recordDispatch = false } = {}) {
+async function startOwnerApi(t, { initialState, recordDispatch = false, seedOrders = true } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'owner-api-'))
   const statePath = join(dir, 'state.json')
   if (initialState) await writeFile(statePath, JSON.stringify(initialState))
@@ -58,7 +59,7 @@ async function startOwnerApi(t, { initialState, recordDispatch = false } = {}) {
   }
   args.push(new URL('./server.mjs', import.meta.url).pathname)
   const child = spawn(process.execPath, args, {
-    env: { PATH: process.env.PATH, OWNER_DEMO: '1', OWNER_STATE_FILE: statePath,
+    env: { PATH: process.env.PATH, OWNER_DEMO: '1', OWNER_SEED_ORDERS: seedOrders ? '1' : '0', OWNER_STATE_FILE: statePath,
       SHIPPING_WEBHOOK_SECRET: 'test-webhook', INTEGRATION_TOKEN: 'test-integration', PORT: '0' },
     stdio: ['ignore', 'pipe', 'inherit'],
   })
@@ -299,4 +300,66 @@ test('§9 4.1: dispatch sends addresses and note, with zero COD for paid online 
     { ...request, cod: 70000 },
     { ...request, cod: 0 },
   ])
+})
+
+test('3.1: customer checkout reaches the owner and confirmation survives a later status', { timeout: 10000 }, async t => {
+  const { call, owner, action } = await startOwnerApi(t, { seedOrders: false })
+  const token = randomUUID()
+  const path = '/customer/orders/customer-checkout'
+  const body = {
+    id: 'customer-checkout', payment: 'COD', subtotal: 50000, shippingFee: 15000,
+    discountAmount: 5000, total: 60000, voucherCode: 'GIAM10', address: 'Quận 2',
+    lines: [{ name: 'Bún riêu', size: 'Lớn', toppings: ['Chả'], quantity: 1, note: 'Không cay' }],
+  }
+  await owner('vouchers', {
+    code: 'GIAM10', type: 'PERCENT', discountValue: 10,
+    minOrderAmount: 0, expiresAt: Date.now() + 60000, usageLimit: 1,
+  })
+  assert.deepEqual((await owner('dashboard')).orders, [])
+  await owner('shop/mode', { mode: 'CLOSED' })
+  await call('/customer/orders', { token, body, status: 409 })
+  assert.equal((await owner('dashboard')).vouchers[0].timesUsed, 0)
+  await owner('shop/mode', { mode: 'OPEN' })
+  const pending = await call('/customer/orders', { token, body })
+  assert.equal(pending.status, 'PENDING')
+  assert.equal(pending.confirmed, false)
+  assert.deepEqual(await call('/customer/orders', { token, body }), pending)
+  const dashboard = await owner('dashboard')
+  assert.equal(dashboard.orders.length, 1)
+  assert.deepEqual(dashboard.orders[0].lines, body.lines)
+  assert.equal(dashboard.orders[0].customerKey, undefined)
+  assert.equal(dashboard.vouchers[0].timesUsed, 1)
+  await call(path, { token: randomUUID(), status: 404 })
+  await action(body.id, 'accept')
+  assert.equal((await call(path, { token })).status, 'CONFIRMED')
+  await action(body.id, 'pack')
+  const packed = await call(path, { token })
+  assert.equal(packed.status, 'PACKED')
+  assert.equal(packed.confirmed, true)
+})
+
+test('3.4: customer sees all busy durations, and date exceptions control checkout availability', { timeout: 10000 }, async t => {
+  const { call, owner } = await startOwnerApi(t)
+  await owner('shop/mode', { mode: 'OPEN' })
+  assert.equal((await call('/shop/status')).status, 'OPEN')
+  for (const minutes of [15, 30, 60, 1440]) {
+    const before = Date.now()
+    await owner('shop/mode', { mode: 'BUSY', minutes })
+    const busy = await call('/shop/status')
+    assert.equal(busy.status, 'BUSY')
+    assert.ok(busy.busyUntil >= before + minutes * 60_000)
+  }
+  await owner('shop/mode', { mode: 'SCHEDULE' })
+  const { day, date } = localTime(Date.now())
+  const hours = { from: '08:00', to: '21:00' }
+  assert.deepEqual((await owner('shop/schedule', { day, hours })).week[day], hours)
+  await owner('shop/schedule', { date, hours: null })
+  assert.deepEqual(await call('/shop/status'), { status: 'CLOSED', busyUntil: 0 })
+  const body = {
+    id: 'schedule-checkout', payment: 'COD', subtotal: 45000, shippingFee: 15000, discountAmount: 0,
+    total: 60000, address: 'Quận 3', lines: [{ name: 'Món', size: 'Thường', toppings: [], quantity: 1 }],
+  }
+  await call('/customer/orders', { token: randomUUID(), body, status: 409 })
+  const restored = await owner('shop/schedule', { date, reset: true })
+  assert.equal(Object.hasOwn(restored.overrides, date), false)
 })

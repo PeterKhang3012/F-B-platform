@@ -58,7 +58,6 @@ class OwnerActivity : ComponentActivity() {
     private var active = false
     private var pendingRequest = false
     private var refreshing = false
-    private var pendingOrders = false
 
     private val dashboardState = MutableStateFlow<JSONObject?>(null)
     private val isLoggedInState = mutableStateOf(false)
@@ -107,10 +106,6 @@ class OwnerActivity : ComponentActivity() {
                             onDispatchOrder = { orderId -> change("orders/$orderId/dispatch") },
                             onRejectOrder = { orderId, reason -> change("orders/$orderId/reject", JSONObject().put("reason", reason)) },
                             onNextStatus = { orderId -> change("orders/$orderId/demo-next") },
-                            onChangeMode = { mode, minutes ->
-                                if (minutes > 0) change("shop/mode", JSONObject().put("mode", "BUSY").put("minutes", minutes))
-                                else change("shop/mode", JSONObject().put("mode", mode))
-                            },
                             catalogConnected = catalogConnected.value,
                             onCatalogChange = { path, body, method, finished ->
                                 change(path, body, method, finished)
@@ -126,6 +121,7 @@ class OwnerActivity : ComponentActivity() {
         super.onStart()
         active = true
         if (isLoggedInState.value) {
+            startOrderMonitor()
             handler.post(poll)
         }
     }
@@ -137,6 +133,7 @@ class OwnerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        stopService(Intent(this, OwnerOrderAlarmService::class.java))
         worker.shutdownNow()
         super.onDestroy()
     }
@@ -163,6 +160,7 @@ class OwnerActivity : ComponentActivity() {
                     api = client
                     catalogConnected.value = true
                     isLoggedInState.value = true
+                    startOrderMonitor()
                     handler.post(poll)
                     refresh()
                 }
@@ -179,6 +177,7 @@ class OwnerActivity : ComponentActivity() {
                     mockClient.token = "owner_token_123"
                     api = mockClient
                     isLoggedInState.value = true
+                    startOrderMonitor()
                     handler.post(poll)
                     refresh()
                 }
@@ -190,10 +189,19 @@ class OwnerActivity : ComponentActivity() {
         if (api != null) stopService(Intent(this, OwnerOrderAlarmService::class.java))
         api = null
         catalogConnected.value = false
-        pendingOrders = false
         dashboardState.value = null
         isLoggedInState.value = false
         handler.removeCallbacks(poll)
+    }
+
+    private fun startOrderMonitor() {
+        val client = api ?: return
+        if (!active || isFinishing || isDestroyed) return
+        val intent = Intent(this, OwnerOrderAlarmService::class.java)
+            .putExtra("url", client.base)
+            .putExtra("token", client.token)
+            .putExtra("offline", client is MockOwnerApi)
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
     }
 
     private fun refresh() {
@@ -208,20 +216,6 @@ class OwnerActivity : ComponentActivity() {
                 runOnUiThread {
                     refreshing = false
                     if (api !== client || isDestroyed) return@runOnUiThread
-                    val hasPendingOrders = data.optJSONArray("orders")?.let { arr ->
-                        (0 until arr.length()).map { arr.getJSONObject(it) }.any { it.optString("status") == "PENDING" || it.optString("status") == "PLACED" }
-                    } ?: false
-
-                    if (active && hasPendingOrders != pendingOrders) {
-                        val alarm = Intent(this, OwnerOrderAlarmService::class.java)
-                            .putExtra("url", client.base)
-                            .putExtra("token", client.token)
-                        if (hasPendingOrders) {
-                            if (Build.VERSION.SDK_INT >= 26) startForegroundService(alarm) else startService(alarm)
-                        } else stopService(alarm)
-                        pendingOrders = hasPendingOrders
-                    }
-
                     dashboardState.value = data
                 }
             }.onFailure {
@@ -403,7 +397,6 @@ internal fun OwnerDashboardComposeScreen(
     onDispatchOrder: (String) -> Unit,
     onRejectOrder: (String, String) -> Unit,
     onNextStatus: (String) -> Unit,
-    onChangeMode: (String, Int) -> Unit,
     catalogConnected: Boolean,
     onCatalogChange: CatalogChange
 ) {
@@ -583,57 +576,7 @@ internal fun OwnerDashboardComposeScreen(
                 }
                 1 -> OwnerMenu(dashboardData, catalogConnected, onCatalogChange)
                 2 -> OwnerVouchers(dashboardData, catalogConnected, onCatalogChange)
-                3 -> {
-                    // Tab 4: Cài Đặt Trạng Thái Quán (3.4)
-                    Text("CÀI ĐẶT TRẠNG THÁI & LỊCH QUÁN", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = MaterialTheme.colorScheme.secondary)
-
-                    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text("Chuyển trạng thái hoạt động nhanh:", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Button(
-                                onClick = { onChangeMode("OPEN", 0) },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32))
-                            ) {
-                                Text("Đang Mở Cửa")
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Button(
-                                onClick = { onChangeMode("BUSY", 15) },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE65100))
-                            ) {
-                                Text("Bận 15 Phút (Tự mở lại khi hết giờ)")
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Button(
-                                onClick = { onChangeMode("BUSY", 30) },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE65100))
-                            ) {
-                                Text("Bận 30 Phút")
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Button(
-                                onClick = { onChangeMode("CLOSED", 0) },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color.Red)
-                            ) {
-                                Text("Đóng Cửa Quán")
-                            }
-                        }
-                    }
-
-                    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text("Lịch hoạt động hằng tuần (Múi giờ Asia/Ho_Chi_Minh):", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text("• Thứ 2 - Thứ 7: 06:00 - 21:00", fontSize = 13.sp)
-                            Text("• Chủ nhật: 06:00 - 12:00", fontSize = 13.sp)
-                        }
-                    }
-                }
+                3 -> OwnerShopSettings(shop, catalogConnected, onCatalogChange)
                 4 -> {
                     // Tab 5 (Mới): Đánh giá từ khách hàng
                     Text("ĐÁNH GIÁ TỪ KHÁCH HÀNG", fontWeight = FontWeight.Black, fontSize = 16.sp, color = MaterialTheme.colorScheme.secondary)

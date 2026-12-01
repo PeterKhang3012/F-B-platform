@@ -6,7 +6,6 @@ import com.example.d2cplatform.data.model.*
 import com.example.d2cplatform.data.repository.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.*
-import java.util.UUID
 import kotlinx.coroutines.launch
 
 data class CheckoutUiState(
@@ -159,16 +158,10 @@ class CheckoutViewModel(
                     codAmount = if (paidOnline) 0L else total,
                     paymentMethod = checkout.paymentMethod,
                     isPaid = paidOnline,
+                    paymentStatus = if (paidOnline) PaymentStatus.PAID else PaymentStatus.UNPAID,
                     status = OrderStatus.PLACED
                 )
-                val purchaseId = UUID.randomUUID().toString()
-                val placedOrder = orderRepository.placeOrder(order) {
-                    if (checkout.usesStoreVoucher) {
-                        voucherRepository.redeemStoreVoucher(
-                            checkout.voucherCode, currentSubtotal, checkout.discountAmount, purchaseId
-                        )
-                    }
-                }.getOrThrow()
+                val placedOrder = orderRepository.placeOrder(order, connected).getOrThrow()
                 refundWallet = false
                 cartRepository.clearCart()
                 _uiState.update {

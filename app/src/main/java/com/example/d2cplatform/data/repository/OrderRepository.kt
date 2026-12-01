@@ -10,6 +10,12 @@ import com.example.d2cplatform.data.model.PaymentMethod
 import com.example.d2cplatform.data.model.PaymentStatus
 import com.example.d2cplatform.data.model.ShopStatus
 import com.google.firebase.firestore.FirebaseFirestore
+import com.example.d2cplatform.data.remote.StoreApi
+import java.util.UUID
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.update
+import org.json.JSONObject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -23,6 +29,11 @@ class OrderRepository {
     private val ordersState = MutableStateFlow<List<Order>>(emptyList())
     private val storeStatusState = MutableStateFlow(ShopStatus(isOpen = true, isBusy = false))
     private val firestore = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+
+    private val storeApi = StoreApi()
+    private val remoteOrders = mutableMapOf<String, String>()
+    private val confirmations = mutableSetOf<String>()
+    private var pendingPlacement: Pair<Order, String>? = null
 
     fun getOrders(): Flow<List<Order>> = ordersState
 
@@ -38,35 +49,51 @@ class OrderRepository {
         storeStatusState.value = ShopStatus(isOpen = isOpen, isBusy = isBusy, busyUntilMessage = busyMsg)
     }
 
-    suspend fun placeOrder(order: Order, beforePlacement: suspend () -> Unit = {}): Result<Order> {
+    suspend fun placeOrder(order: Order, connected: Boolean): Result<Order> {
         val store = storeStatusState.value
-        if (!store.isOpen) {
+        if (!connected && !store.isOpen) {
             return Result.failure(Exception("Quán hiện đang ĐÓNG CỬA! Vui lòng quay lại sau."))
         }
-        if (store.isBusy) {
+        if (!connected && store.isBusy) {
             val msg = if (store.busyUntilMessage.isNotEmpty()) store.busyUntilMessage else "Quán đang bận xử lý nhiều đơn! Vui lòng đợi trong giây lát."
             return Result.failure(Exception(msg))
         }
 
-        val generatedId = "ORD_${System.currentTimeMillis().toString().takeLast(6)}"
+        val generatedId = "ORD_${UUID.randomUUID()}"
         val codAmount = if (order.paymentMethod == PaymentMethod.COD) order.totalAmount else 0L
 
-        val newOrder = order.copy(
+        var newOrder = order.copy(
             id = generatedId,
             codAmount = codAmount,
             status = OrderStatus.PLACED,
             createdAt = System.currentTimeMillis()
         )
 
-        beforePlacement()
-        val updated = listOf(newOrder) + ordersState.value
-        ordersState.value = updated
+        if (connected) {
+            val retry = pendingPlacement?.takeIf { (previous, _) ->
+                previous.copy(id = newOrder.id, createdAt = newOrder.createdAt, updatedAt = newOrder.updatedAt) == newOrder
+            }
+            val (request, key) = retry ?: (newOrder to UUID.randomUUID().toString())
+            pendingPlacement = request to key
+            try {
+                val status = storeApi.placeOrder(request, key)
+                newOrder = applyRemoteStatus(request, status)
+                remoteOrders[request.id] = key
+                pendingPlacement = null
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (error !is IOException) pendingPlacement = null
+                return Result.failure(error)
+            }
+        }
+        val placed = newOrder
+        ordersState.update { listOf(placed) + it.filterNot { row -> row.id == placed.id } }
 
-        // Ghi trực tiếp đơn hàng lên Cloud Firestore
-        runCatching {
-            firestore?.collection("orders")?.document(generatedId)?.set(
+        // Express already persists connected demo orders.
+        if (!connected) runCatching {
+            firestore?.collection("orders")?.document(newOrder.id)?.set(
                 mapOf(
-                    "id" to generatedId,
+                    "id" to newOrder.id,
                     "customerId" to newOrder.customerId,
                     "deliveryAddress" to newOrder.deliveryAddress.address,
                     "subtotal" to newOrder.subtotal,
@@ -82,6 +109,54 @@ class OrderRepository {
         }
 
         return Result.success(newOrder)
+    }
+
+    suspend fun syncStore(): List<String> {
+        try {
+            val shop = storeApi.shopStatus()
+            val status = shop.getString("status")
+            setStoreStatus(status != "CLOSED", status == "BUSY", "Quán đang bận, vui lòng thử lại sau.")
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            return emptyList()
+        }
+
+        val messages = mutableListOf<String>()
+        for ((id, key) in remoteOrders.toMap()) {
+            val order = ordersState.value.find { it.id == id } ?: continue
+            if (order.status in setOf(OrderStatus.DELIVERED, OrderStatus.REJECTED) && id in confirmations) continue
+            val data = try {
+                storeApi.orderStatus(id, key)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                continue
+            }
+            ordersState.update { list -> list.map { if (it.id == id) applyRemoteStatus(it, data) else it } }
+            if (data.optBoolean("confirmed") && confirmations.add(id)) {
+                messages.add("Quán đang chuẩn bị món")
+            }
+        }
+        return messages
+    }
+
+    private fun applyRemoteStatus(order: Order, data: JSONObject): Order {
+        val raw = data.optString("status")
+        val status = if (raw == "PENDING") OrderStatus.PLACED
+            else OrderStatus.entries.find { it.name == raw } ?: order.status
+        val driver = data.optJSONObject("driver")
+        return order.copy(
+            status = status,
+            updatedAt = data.optLong("updatedAt", order.updatedAt),
+            rejectionReason = data.optString("reason").takeIf { it.isNotBlank() } ?: order.rejectionReason,
+            driverInfo = driver?.let { DriverInfo(it.optString("name"), it.optString("phone"), it.optString("plate")) }
+                ?: order.driverInfo,
+            isPaid = order.isPaid || status == OrderStatus.DELIVERED,
+            paymentStatus = when {
+                data.optString("refundStatus") == "REFUNDED" -> PaymentStatus.REFUNDED
+                status == OrderStatus.DELIVERED -> PaymentStatus.PAID
+                else -> order.paymentStatus
+            }
+        )
     }
 
     fun updateOrderStatus(orderId: String, newStatus: OrderStatus, rejectionReason: String? = null) {

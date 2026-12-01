@@ -1,6 +1,8 @@
 package com.example.d2cplatform.data.remote
 
 import com.example.d2cplatform.data.model.MenuItem
+import com.example.d2cplatform.data.model.Order
+import org.json.JSONObject.NULL
 import com.example.d2cplatform.data.model.OptionGroup
 import com.example.d2cplatform.data.model.OptionItem
 import com.example.d2cplatform.data.model.Voucher
@@ -57,16 +59,31 @@ internal class StoreApi {
         ) to result.getLong("discountAmount")
     }
 
-    suspend fun redeemVoucher(code: String, subtotal: Long, discount: Long, purchaseId: String) =
-        withContext(Dispatchers.IO) {
-            val request = JSONObject().put("code", code).put("subtotal", subtotal)
-                .put("expectedDiscount", discount).put("purchaseId", purchaseId)
-            try {
-                api.request("/vouchers/redeem", request)
-            } catch (_: java.io.IOException) {
-                api.request("/vouchers/redeem", request)
-            }
+    suspend fun shopStatus(): JSONObject = withContext(Dispatchers.IO) {
+        api.request("/shop/status")
+    }
+
+    suspend fun placeOrder(order: Order, key: String): JSONObject = withContext(Dispatchers.IO) {
+        val lines = JSONArray(order.items.map { item ->
+            JSONObject().put("name", item.menuItemName).put("size", item.selectedSize?.name ?: "Mặc định")
+                .put("toppings", JSONArray(item.selectedToppings.map { it.name }))
+                .put("quantity", item.quantity).put("note", item.note)
+        })
+        val request = JSONObject().put("id", order.id).put("address", order.deliveryAddress.address)
+            .put("lines", lines).put("total", order.totalAmount).put("payment", if (order.isPaid) "ONLINE" else "COD")
+            .put("paid", order.isPaid).put("subtotal", order.subtotal).put("shippingFee", order.shippingFee)
+            .put("discountAmount", order.discountAmount).put("voucherCode", order.voucherCode ?: NULL)
+        val client = JsonApi().apply { token = key }
+        try {
+            client.request("/customer/orders", request)
+        } catch (_: java.io.IOException) {
+            client.request("/customer/orders", request)
         }
+    }
+
+    suspend fun orderStatus(id: String, key: String): JSONObject = withContext(Dispatchers.IO) {
+        JsonApi().apply { token = key }.request("/customer/orders/$id")
+    }
 
     private fun JSONObject.options(itemId: String, key: String): List<OptionItem> =
         getJSONArray(key).objects().filter { it.optBoolean("available", true) }.map {

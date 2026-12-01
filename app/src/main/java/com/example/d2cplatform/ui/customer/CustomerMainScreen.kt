@@ -9,6 +9,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -64,6 +69,19 @@ fun CustomerMainScreen(
     // Initialize ViewModels
     val loginViewModel = remember { LoginViewModel() }
     val authState by loginViewModel.uiState.collectAsState()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val messages = remember { SnackbarHostState() }
+    LaunchedEffect(lifecycle, authState.isLoggedIn) {
+        if (!authState.isLoggedIn) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                orderRepository.syncStore().forEach { message ->
+                    launch { messages.showSnackbar(message) }
+                }
+                delay(3000)
+            }
+        }
+    }
 
     val menuViewModel = remember { MenuViewModel(menuRepository, cartRepository, orderRepository) }
     val cartViewModel = remember { CartViewModel(cartRepository) }
@@ -82,6 +100,7 @@ fun CustomerMainScreen(
     val showBottomBar = currentRoute in listOf(CustomerScreen.Menu.route, CustomerScreen.History.route, CustomerScreen.Profile.route)
 
     Scaffold(
+        snackbarHost = { SnackbarHost(messages) },
         bottomBar = {
             if (showBottomBar) {
                 NavigationBar {

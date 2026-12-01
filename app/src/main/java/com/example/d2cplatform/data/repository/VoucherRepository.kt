@@ -51,11 +51,6 @@ class VoucherRepository {
         return VoucherValidationResult.Success(voucher, amount)
     }
 
-    suspend fun redeemStoreVoucher(code: String, subtotal: Long, discount: Long, purchaseId: String) {
-        api.redeemVoucher(code, subtotal, discount, purchaseId)
-    }
-
-    // Requirement 2.4: Kiểm tra áp voucher (Voucher KHÔNG được trừ vào phí giao hàng)
     fun validateVoucher(code: String, subtotal: Long): VoucherValidationResult {
         val voucher = availableVouchers.find { it.code.equals(code.trim(), ignoreCase = true) }
             ?: return VoucherValidationResult.Error("Mã giảm giá không tồn tại!")

@@ -20,7 +20,7 @@ Backend tự tạo hai đơn demo khi chưa có file dữ liệu. Mọi thay đ�
 
 Để thử mục 1, giữ backend đang chạy trong lúc đổi vai trò. Trong **Chủ quán → Thực đơn**, tạo nhóm rồi thêm món vào nhóm đó, nhập ít nhất một size (ví dụ `Thường=0, Lớn=10000`). Có thể bỏ trống topping hoặc nhập `Thêm chả=5000`; thêm `=hết` để tắt riêng topping. Vai trò **Khách hàng** đọc cùng menu qua `GET /menu` và tự tải lại khi mở thực đơn. Nếu backend chưa kết nối, app hiển thị menu mẫu và khóa chỉnh thực đơn/voucher phía Chủ quán.
 
-Trong **Chủ quán → Voucher**, đặt loại giảm, đơn tối thiểu, ngày cuối còn hạn (giờ Việt Nam) và giới hạn lượt dùng. Ở **Khách hàng → Thanh toán**, nhập mã để backend kiểm tra trên tổng tiền món. Trong chế độ demo, backend tính một lượt khi app xác nhận đặt đơn với voucher. Để kiểm tra hết lượt, đặt giới hạn là 1, đặt đơn một lần rồi thử áp mã lại. Khi tắt demo, việc ghi nhận lượt qua `/vouchers/redeem` cần token tích hợp từ backend tin cậy; không đưa token vào app. Luồng tạo đơn Android hiện vẫn dùng dữ liệu demo và Firestore như trước.
+Trong **Chủ quán → Voucher**, đặt loại giảm, đơn tối thiểu, ngày cuối còn hạn (giờ Việt Nam) và giới hạn lượt dùng. Ở **Khách hàng → Thanh toán**, nhập mã để backend kiểm tra trên tổng tiền món. Trong chế độ demo, backend tính một lượt khi app xác nhận đặt đơn với voucher. Để kiểm tra hết lượt, đặt giới hạn là 1, đặt đơn một lần rồi thử áp mã lại. Khi tắt demo, việc ghi nhận lượt qua `/vouchers/redeem` cần token tích hợp từ backend tin cậy; không đưa token vào app. Khi app đang kết nối Express ở chế độ demo, đơn và lượt dùng voucher được lưu cùng lúc trên server.
 
 
 ```bash
@@ -43,7 +43,9 @@ bash ./gradlew :app:assembleDebug :app:testDebugUnitTest
 | 4.2 | Kiểm tra tên, SĐT và biển số tài xế trả từ mock hoặc webhook sandbox. |
 | 5.2 | Mô phỏng bốn bước giao. Kiểm tra màn hình quán cập nhật và cảnh báo cho đơn đang giao từ phút 45 kể từ lúc tạo đơn. |
 
-Màn hình quán kiểm tra đơn mới khoảng 2,5 giây một lần. Sau khi phát hiện đơn, Foreground Service dùng MediaPlayer để tiếp tục chuông khi đưa app xuống nền và dừng khi hết đơn mới. Để bắt đầu chuông cho đơn đến khi màn hình Chủ quán chưa mở, cần tích hợp FCM của Tân và kiểm tra giới hạn chạy nền trên thiết bị. Lịch dùng giờ Việt Nam, mỗi ngày một khung giờ. Server có tác vụ dọn thời điểm hết bận.
+Để thử **3.1** mà không có đơn mẫu đổ chuông sẵn, khởi động demo với `OWNER_SEED_ORDERS=0` và `OWNER_STATE_FILE` trỏ tới một file mới. Tạo menu thử và chọn **Cài đặt → Mở cửa**. Mở cả hai vai trò trên hai emulator kết nối cùng Express. Sau khi Chủ quán đăng nhập, Foreground Service kiểm tra đơn mỗi 3 giây, kể cả khi đưa app Quán xuống nền. Khách đặt đơn sẽ xuất hiện ở **Đơn & Bếp**. Bấm **Xác nhận** thì chuông ngừng khi hết đơn chờ và app Khách đang mở sẽ hiện “Quán đang chuẩn bị món” qua API cục bộ.
+
+Để thử **3.4**, dùng **Cài đặt** để mở, đóng hoặc chọn bận **15 phút, 30 phút, 1 giờ, 1 ngày**. Khi hết bận, server áp dụng lại chế độ trước đó. Chọn **Áp dụng lịch hoạt động** để dùng lịch tuần và ngày đặc biệt, tính theo giờ Việt Nam. Có thể đóng cửa cả ngày hoặc đặt một khung giờ mở. Nút **Dùng lịch tuần** bỏ lịch riêng của ngày đó. Server từ chối đơn mới khi quán đang bận hoặc đóng.
 
 ## Hợp đồng tích hợp với phần Khách hàng
 
