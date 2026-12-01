@@ -28,6 +28,7 @@ const ordersBeingDispatched = new Set()
 const quotes = new Map()
 const shipmentsBeingSynced = new Map()
 const lalamoveWebhookSecret = process.env.LALAMOVE_WEBHOOK_SECRET
+const sandboxPollInterval = 15000
 
 function seed() {
   const now = Date.now()
@@ -194,9 +195,17 @@ async function dispatchSandbox(order) {
 
 async function updateSandboxShipment(order, eventType) {
   const snapshot = await lalamove.getOrder(order.shipmentId)
+  const now = Date.now()
   let stage = lalamoveStage(snapshot.status)
   if (eventType === 'DRIVER_ARRIVED' && snapshot.status === 'ON_GOING') stage = 'DRIVER_ARRIVED'
-  if (eventType === 'DELIVERING' && snapshot.status === 'PICKED_UP') stage = 'DELIVERING'
+  if (snapshot.status === 'PICKED_UP') {
+    // Sandbox can report PICKED_UP throughout transit. Keep pickup visible before marking transit.
+    const pickupAlreadyObserved = order.status === 'PICKED_UP' && order.providerStatus === 'PICKED_UP'
+    if (eventType === 'DELIVERING' ||
+        (pickupAlreadyObserved && now - (order.pickedUpAt ?? order.updatedAt) >= sandboxPollInterval)) {
+      stage = 'DELIVERING'
+    }
+  }
   let changed = order.providerStatus !== snapshot.status
   order.providerStatus = snapshot.status
   if (snapshot.driverId && (!order.driver?.name || !order.driver?.phone || !order.driver?.plate ||
@@ -218,11 +227,12 @@ async function updateSandboxShipment(order, eventType) {
     changed = true
   } else if (deliveryStatuses.indexOf(stage) > deliveryStatuses.indexOf(order.status)) {
     order.status = stage
+    if (stage === 'PICKED_UP') order.pickedUpAt = now
     event(order, 'ORDER_STATUS', { status: stage })
     changed = true
   }
   if (changed) {
-    order.updatedAt = Date.now()
+    order.updatedAt = now
     save()
   }
 }
@@ -712,7 +722,7 @@ if (lalamove) setInterval(() => {
   )) {
     syncSandboxShipment(order).catch(error => console.error('Không đồng bộ được đơn Lalamove:', error.message))
   }
-}, 15000).unref()
+}, sandboxPollInterval).unref()
 
 const app = express()
 app.disable('x-powered-by')

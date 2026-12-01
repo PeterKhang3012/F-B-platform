@@ -11,12 +11,16 @@ async function startStore(t, { demo = true, fakeLalamove = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'store-api-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const statusPath = join(dir, 'sandbox-status')
+  const clockPath = join(dir, 'sandbox-clock-offset')
   const args = []
   if (fakeLalamove) {
     const preload = join(dir, 'sandbox.mjs')
     await writeFile(statusPath, 'ASSIGNING_DRIVER')
+    await writeFile(clockPath, '0')
     await writeFile(preload, `
       import { readFileSync } from 'node:fs'
+      const systemTime = Date.now
+      Date.now = () => systemTime() + Number(readFileSync(process.env.TEST_SANDBOX_CLOCK, 'utf8'))
       globalThis.fetch = async (url, request) => {
         const pathname = new URL(url).pathname
         if (pathname === '/v3/quotations') {
@@ -65,6 +69,7 @@ async function startStore(t, { demo = true, fakeLalamove = false } = {}) {
           LALAMOVE_API_SECRET: 'fixture-secret',
           LALAMOVE_WEBHOOK_SECRET: 'fixture-webhook',
           TEST_SANDBOX_STATUS: statusPath,
+          TEST_SANDBOX_CLOCK: clockPath,
         }),
       },
       stdio: ['ignore', 'pipe', 'inherit'],
@@ -106,6 +111,7 @@ async function startStore(t, { demo = true, fakeLalamove = false } = {}) {
     owner: (path, options) => call('/owner/' + path, { ...options, token: ownerToken }),
     restart: async () => { await stop(); await start() },
     sandboxStatus: value => writeFile(statusPath, value),
+    sandboxClockOffset: value => writeFile(clockPath, String(value)),
   }
 }
 
@@ -191,7 +197,7 @@ test('voucher redemption outside demo requires integration authentication', asyn
 })
 
 test('Lalamove quote binds checkout, synchronizes a shipment, and preserves review and reorder data', async t => {
-  const { call, owner, restart, sandboxStatus } = await startStore(t, { fakeLalamove: true })
+  const { call, owner, restart, sandboxStatus, sandboxClockOffset } = await startStore(t, { fakeLalamove: true })
   assert.deepEqual((await call('/shipping/config')).body, { provider: 'lalamove', supportsCod: false })
   await owner('shop/mode', { body: { mode: 'OPEN' } })
   const group = (await owner('groups', { body: { name: 'Món chính' } })).body
@@ -235,16 +241,25 @@ test('Lalamove quote binds checkout, synchronizes a shipment, and preserves revi
     body: { eventType, data: { order: { orderId: 'shipment-1' } } },
   })
   assert.equal((await webhook('ORDER_STATUS_CHANGED', 'wrong')).status, 401)
-  for (const [providerStatus, eventType, appStatus] of [
-    ['ON_GOING', 'DRIVER_ARRIVED', 'DRIVER_ARRIVED'],
-    ['PICKED_UP', 'ORDER_STATUS_CHANGED', 'PICKED_UP'],
-    ['PICKED_UP', 'DELIVERING', 'DELIVERING'],
-    ['COMPLETED', 'ORDER_STATUS_CHANGED', 'DELIVERED'],
-  ]) {
-    await sandboxStatus(providerStatus)
-    assert.equal((await webhook(eventType)).status, 200)
-    assert.equal((await call(path, { token })).body.status, appStatus)
-  }
+  await sandboxStatus('ON_GOING')
+  assert.equal((await webhook('DRIVER_ARRIVED')).status, 200)
+  assert.equal((await call(path, { token })).body.status, 'DRIVER_ARRIVED')
+
+  await sandboxStatus('PICKED_UP')
+  assert.equal((await webhook('ORDER_STATUS_CHANGED')).status, 200)
+  assert.equal((await call(path, { token })).body.status, 'PICKED_UP')
+  assert.equal((await webhook('ORDER_STATUS_CHANGED')).status, 200)
+  assert.equal((await call(path, { token })).body.status, 'PICKED_UP')
+
+  await sandboxClockOffset(16000)
+  assert.equal((await webhook('ORDER_STATUS_CHANGED')).status, 200)
+  assert.equal((await call(path, { token })).body.status, 'DELIVERING')
+  assert.equal((await webhook('ORDER_STATUS_CHANGED')).status, 200)
+  assert.equal((await call(path, { token })).body.status, 'DELIVERING')
+
+  await sandboxStatus('COMPLETED')
+  assert.equal((await webhook('ORDER_STATUS_CHANGED')).status, 200)
+  assert.equal((await call(path, { token })).body.status, 'DELIVERED')
   assert.deepEqual((await call(path, { token })).body.driver,
     { name: 'Tài xế Sandbox', phone: '0900000000', plate: '59A1-12345' })
   assert.equal((await call(path + '/review', { token, body: { rating: 6 } })).status, 400)
