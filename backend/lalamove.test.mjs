@@ -44,3 +44,12 @@ test('Lalamove quote and dispatch sign the exact Sandbox request body', async ()
   assert.equal(lalamoveStage('COMPLETED'), 'DELIVERED')
   assert.equal(lalamoveStage('EXPIRED'), null)
 })
+
+
+test('normalizes domestic and international Vietnam contacts before making a request', () => {
+  const provider = new LalamoveProvider({ key: 'fixture-key', secret: 'fixture-secret' })
+  assert.equal(provider.phone('091 234 5678', 'SĐT người gửi'), '+84912345678')
+  assert.equal(provider.phone('84912345678', 'SĐT người nhận'), '+84912345678')
+  assert.equal(provider.phone('+84 (91) 234-5678', 'SĐT người nhận'), '+84912345678')
+  assert.throws(() => provider.phone('09123', 'SĐT người nhận'), { status: 400, message: /SĐT người nhận/ })
+})

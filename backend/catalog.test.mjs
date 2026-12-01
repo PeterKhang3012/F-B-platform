@@ -28,7 +28,12 @@ async function startStore(t, { demo = true, fakeLalamove = false } = {}) {
         }
         if (pathname === '/v3/orders' && request.method === 'POST') {
           const { quotationId, sender, recipients } = JSON.parse(request.body).data
-          if (quotationId !== 'quote-1' || sender.stopId !== '1' || recipients[0].stopId !== '2') {
+          if (readFileSync(process.env.TEST_SANDBOX_STATUS, 'utf8') === 'VALIDATION_ERROR') {
+            return Response.json({ errors: [{ id: 'ERR_INVALID_PHONE_NUMBER',
+              detail: { field: 'recipients[0].phone', value: '0900000000' } }] }, { status: 422 })
+          }
+          if (quotationId !== 'quote-1' || sender.stopId !== '1' || recipients[0].stopId !== '2' ||
+              sender.phone !== '+84900000000' || recipients[0].phone !== '+84900000000') {
             return Response.json({}, { status: 400 })
           }
           return Response.json({ data: { orderId: 'shipment-1' } })
@@ -215,9 +220,16 @@ test('Lalamove quote binds checkout, synchronizes a shipment, and preserves revi
   assert.equal((await place(checkout)).body.status, 'PENDING')
   const path = '/customer/orders/' + checkout.id
   assert.equal((await call(path + '/review', { token, body: { rating: 5 } })).status, 409)
-  for (const action of ['accept', 'pack', 'dispatch']) {
+  for (const action of ['accept', 'pack']) {
     assert.equal((await owner('orders/' + checkout.id + '/' + action, { body: {} })).status, 200)
   }
+  await sandboxStatus('VALIDATION_ERROR')
+  const rejected = await owner('orders/' + checkout.id + '/dispatch', { body: {} })
+  assert.equal(rejected.status, 502)
+  assert.match(rejected.body.error, /422.*ERR_INVALID_PHONE_NUMBER.*SĐT người nhận/)
+  assert.doesNotMatch(rejected.body.error, /0900000000/)
+  await sandboxStatus('ASSIGNING_DRIVER')
+  assert.equal((await owner('orders/' + checkout.id + '/dispatch', { body: {} })).status, 200)
 
   const webhook = (eventType, secret = 'fixture-webhook') => call('/shipping/lalamove/' + secret, {
     body: { eventType, data: { order: { orderId: 'shipment-1' } } },

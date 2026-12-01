@@ -62,6 +62,7 @@ class OwnerActivity : ComponentActivity() {
     private val dashboardState = MutableStateFlow<JSONObject?>(null)
     private val isLoggedInState = mutableStateOf(false)
     private val catalogConnected = mutableStateOf(false)
+    private val dispatchError = mutableStateOf<String?>(null)
     private val errorMessageState = mutableStateOf<String?>(null)
     private val isLoadingState = mutableStateOf(false)
 
@@ -103,7 +104,9 @@ class OwnerActivity : ComponentActivity() {
                             },
                             onAcceptOrder = { orderId -> change("orders/$orderId/accept") },
                             onPackOrder = { orderId -> change("orders/$orderId/pack") },
-                            onDispatchOrder = { orderId -> change("orders/$orderId/dispatch") },
+                            onDispatchOrder = { orderId ->
+                                change("orders/$orderId/dispatch") { error -> dispatchError.value = error }
+                            },
                             onRejectOrder = { orderId, reason -> change("orders/$orderId/reject", JSONObject().put("reason", reason)) },
                             onNextStatus = { orderId -> change("orders/$orderId/demo-next") },
                             catalogConnected = catalogConnected.value,
@@ -111,6 +114,16 @@ class OwnerActivity : ComponentActivity() {
                                 change(path, body, method, finished)
                             }
                         )
+                        dispatchError.value?.let { message ->
+                            AlertDialog(
+                                onDismissRequest = { dispatchError.value = null },
+                                title = { Text("Không gọi được shipper") },
+                                text = { Text(message) },
+                                confirmButton = {
+                                    TextButton(onClick = { dispatchError.value = null }) { Text("Đóng") }
+                                }
+                            )
+                        }
                     }
                 }
             }

@@ -163,9 +163,9 @@ async function dispatchSandbox(order) {
   const request = {
     quote,
     pickupName: text(state.shop.name, 'Tên người gửi', 100),
-    pickupPhone: text(state.shop.phone, 'SĐT người gửi', 32),
+    pickupPhone: lalamove.phone(text(state.shop.phone, 'SĐT người gửi', 32), 'SĐT người gửi'),
     deliveryName: order.customerName,
-    deliveryPhone: order.customerPhone,
+    deliveryPhone: lalamove.phone(order.customerPhone, 'SĐT người nhận'),
     cod: 0,
     note: order.note,
   }
