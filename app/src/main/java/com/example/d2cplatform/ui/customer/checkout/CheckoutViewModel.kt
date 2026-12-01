@@ -5,6 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.d2cplatform.data.model.*
 import com.example.d2cplatform.data.repository.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
@@ -13,6 +16,11 @@ data class CheckoutUiState(
     val shippingFee: Long = 20000L,
     val distanceKm: Double = 3.5,
     val isCalculatingShipping: Boolean = false,
+    val usesLalamove: Boolean = false,
+    val quoteId: String? = null,
+    val shippingError: String? = null,
+    val coordinates: String = "",
+    val deliveryNote: String = "",
     val voucherCode: String = "",
     val appliedVoucher: Voucher? = null,
     val discountAmount: Long = 0L,
@@ -51,26 +59,46 @@ class CheckoutViewModel(
     private val _uiState = MutableStateFlow(CheckoutUiState())
     val uiState: StateFlow<CheckoutUiState> = _uiState.asStateFlow()
 
-    init {
-        calculateShippingQuote(_uiState.value.address.address)
-    }
+    private var quoteJob: Job? = null
 
     fun updateAddress(newAddress: String) {
         val updated = _uiState.value.address.copy(address = newAddress)
-        _uiState.update { it.copy(address = updated) }
-        calculateShippingQuote(newAddress)
+        _uiState.update { it.copy(address = updated, coordinates = "") }
+        refreshShippingQuote()
     }
 
-    fun calculateShippingQuote(address: String) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isCalculatingShipping = true) }
-            val (fee, distance) = shippingRepository.calculateShippingFee(address)
-            _uiState.update {
-                it.copy(
-                    shippingFee = fee,
-                    distanceKm = distance,
-                    isCalculatingShipping = false
-                )
+    fun updateCoordinates(value: String) {
+        _uiState.update { it.copy(coordinates = value) }
+        refreshShippingQuote()
+    }
+
+    fun updateDeliveryNote(value: String) {
+        _uiState.update { it.copy(deliveryNote = value) }
+    }
+
+    fun updateRecipient(name: String, phone: String) {
+        _uiState.update { it.copy(address = it.address.copy(recipientName = name, recipientPhone = phone)) }
+    }
+
+    fun refreshShippingQuote() {
+        quoteJob?.cancel()
+        val checkout = _uiState.value
+        _uiState.update { it.copy(isCalculatingShipping = true, quoteId = null, shippingError = null) }
+        quoteJob = viewModelScope.launch {
+            delay(450)
+            try {
+                val useLalamove = shippingRepository.usesLalamove() ?: checkout.usesLalamove
+                _uiState.update { it.copy(usesLalamove = useLalamove,
+                    paymentMethod = if (useLalamove) PaymentMethod.ONLINE_SANDBOX else it.paymentMethod) }
+                val quote = shippingRepository.quote(checkout.address.address, checkout.coordinates, useLalamove)
+                _uiState.update { it.copy(shippingFee = quote.fee, distanceKm = quote.distanceKm, quoteId = quote.quoteId) }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                _uiState.update { it.copy(shippingError = error.message ?: "Không lấy được báo giá giao hàng") }
+            } finally {
+                if (isActive) {
+                    _uiState.update { it.copy(isCalculatingShipping = false) }
+                }
             }
         }
     }
@@ -113,13 +141,15 @@ class CheckoutViewModel(
     }
 
     fun setPaymentMethod(method: PaymentMethod) {
-        _uiState.update { it.copy(paymentMethod = method) }
+        if (!_uiState.value.usesLalamove || method != PaymentMethod.COD) _uiState.update { it.copy(paymentMethod = method) }
     }
 
     fun placeOrder() {
         val checkout = _uiState.value
         val items = cartItems.value
-        if (items.isEmpty() || checkout.isPlacingOrder || checkout.isValidatingVoucher) return
+        if (items.isEmpty() || checkout.isPlacingOrder || checkout.isValidatingVoucher ||
+            checkout.isCalculatingShipping || checkout.shippingError != null ||
+            (checkout.usesLalamove && checkout.quoteId == null)) return
         _uiState.update { it.copy(isPlacingOrder = true, errorMessage = null, orderPlacedSuccess = null, cartIssues = emptyMap()) }
 
         viewModelScope.launch {
@@ -157,6 +187,8 @@ class CheckoutViewModel(
                     deliveryAddress = checkout.address,
                     subtotal = currentSubtotal,
                     shippingFee = checkout.shippingFee,
+                    shippingQuoteId = checkout.quoteId,
+                    deliveryNote = checkout.deliveryNote,
                     voucherCode = checkout.voucherCode.ifEmpty { null },
                     discountAmount = checkout.discountAmount,
                     totalAmount = total,
@@ -171,7 +203,7 @@ class CheckoutViewModel(
                 cartRepository.clearCart()
                 _uiState.update {
                     it.copy(orderPlacedSuccess = placedOrder, voucherCode = "", appliedVoucher = null,
-                        discountAmount = 0L, usesStoreVoucher = false)
+                        discountAmount = 0L, usesStoreVoucher = false, deliveryNote = "")
                 }
             } catch (error: Exception) {
                 if (refundWallet) UserSession.refund(total)

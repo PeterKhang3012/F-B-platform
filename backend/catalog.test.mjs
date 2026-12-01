@@ -1,17 +1,53 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-async function startStore(t, { demo = true } = {}) {
+async function startStore(t, { demo = true, fakeLalamove = false } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'store-api-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
+  const statusPath = join(dir, 'sandbox-status')
+  const args = []
+  if (fakeLalamove) {
+    const preload = join(dir, 'sandbox.mjs')
+    await writeFile(statusPath, 'ASSIGNING_DRIVER')
+    await writeFile(preload, `
+      import { readFileSync } from 'node:fs'
+      globalThis.fetch = async (url, request) => {
+        const pathname = new URL(url).pathname
+        if (pathname === '/v3/quotations') {
+          const body = JSON.parse(request.body).data
+          return Response.json({ data: { quotationId: 'quote-1',
+            priceBreakdown: { total: '20000', currency: 'VND' }, distance: { value: '2500', unit: 'm' },
+            expiresAt: new Date(Date.now() + 60000).toISOString(),
+            stops: body.stops.map((stop, index) => ({ ...stop, stopId: String(index + 1) })) } })
+        }
+        if (pathname === '/v3/orders' && request.method === 'POST') {
+          const { quotationId, sender, recipients } = JSON.parse(request.body).data
+          if (quotationId !== 'quote-1' || sender.stopId !== '1' || recipients[0].stopId !== '2') {
+            return Response.json({}, { status: 400 })
+          }
+          return Response.json({ data: { orderId: 'shipment-1' } })
+        }
+        if (pathname === '/v3/orders/shipment-1') return Response.json({
+          data: { status: readFileSync(process.env.TEST_SANDBOX_STATUS, 'utf8'), driverId: 'driver-1' },
+        })
+        if (pathname === '/v3/orders/shipment-1/drivers/driver-1') return Response.json({
+          data: { name: 'Tài xế Sandbox', phone: '0900000000', plateNumber: '59A1-12345' },
+        })
+        return Response.json({}, { status: 404 })
+      }
+    `)
+    args.push('--import', preload)
+  }
+  args.push(new URL('./server.mjs', import.meta.url).pathname)
   let base, ownerToken, stop
   const start = async () => {
-    const child = spawn(process.execPath, [new URL('./server.mjs', import.meta.url).pathname], {
+    const child = spawn(process.execPath, args, {
       env: {
         PATH: process.env.PATH,
         OWNER_DEMO: demo ? '1' : '0',
@@ -19,6 +55,12 @@ async function startStore(t, { demo = true } = {}) {
         OWNER_STATE_FILE: join(dir, 'state.json'),
         INTEGRATION_TOKEN: 'integration-test',
         PORT: '0',
+        ...(fakeLalamove && {
+          LALAMOVE_API_KEY: 'fixture-key',
+          LALAMOVE_API_SECRET: 'fixture-secret',
+          LALAMOVE_WEBHOOK_SECRET: 'fixture-webhook',
+          TEST_SANDBOX_STATUS: statusPath,
+        }),
       },
       stdio: ['ignore', 'pipe', 'inherit'],
     })
@@ -58,6 +100,7 @@ async function startStore(t, { demo = true } = {}) {
     call,
     owner: (path, options) => call('/owner/' + path, { ...options, token: ownerToken }),
     restart: async () => { await stop(); await start() },
+    sandboxStatus: value => writeFile(statusPath, value),
   }
 }
 
@@ -140,4 +183,67 @@ test('voucher redemption outside demo requires integration authentication', asyn
   const body = { code: 'GIAM10', purchaseId: 'checkout-1', subtotal: 100000, expectedDiscount: 10000 }
   assert.equal((await call('/vouchers/redeem', { body })).status, 401)
   assert.equal((await call('/vouchers/redeem', { body, token: 'integration-test' })).status, 200)
+})
+
+test('Lalamove quote binds checkout, synchronizes a shipment, and preserves review and reorder data', async t => {
+  const { call, owner, restart, sandboxStatus } = await startStore(t, { fakeLalamove: true })
+  assert.deepEqual((await call('/shipping/config')).body, { provider: 'lalamove', supportsCod: false })
+  await owner('shop/mode', { body: { mode: 'OPEN' } })
+  const group = (await owner('groups', { body: { name: 'Món chính' } })).body
+  const item = (await owner('items', { body: {
+    groupId: group.id, name: 'Bún riêu', price: 45000, available: true,
+    sizes: [{ name: 'Thường', surcharge: 0 }],
+    toppings: [{ name: 'Chả', surcharge: 5000, available: true }],
+  } })).body
+  const address = '25 Lê Lợi, TP.HCM'
+  const quote = (await call('/shipping/quote', { body: { address, latitude: 10.77, longitude: 106.7 } })).body
+  assert.equal(quote.fee, 20000)
+  assert.equal(quote.distanceKm, 2.5)
+
+  const token = randomUUID()
+  const checkout = {
+    id: 'sandbox-checkout', payment: 'ONLINE', paid: true, address,
+    customerName: 'Khách demo', customerPhone: '0900000000',
+    subtotal: 50000, shippingFee: quote.fee, discountAmount: 0, total: 70000, quoteId: quote.quoteId,
+    lines: [{ menuItemId: item.id, name: item.name, size: 'Thường', toppings: ['Chả'], quantity: 1, note: 'Không cay' }],
+  }
+  const place = body => call('/customer/orders', { token, body })
+  assert.equal((await place({ ...checkout, payment: 'COD' })).status, 409)
+  assert.equal((await place({ ...checkout, shippingFee: 1000 })).status, 409)
+  assert.equal((await place({ ...checkout, subtotal: 1, total: 20001 })).status, 409)
+  assert.equal((await place(checkout)).body.status, 'PENDING')
+  assert.equal((await place(checkout)).body.status, 'PENDING')
+  const path = '/customer/orders/' + checkout.id
+  assert.equal((await call(path + '/review', { token, body: { rating: 5 } })).status, 409)
+  for (const action of ['accept', 'pack', 'dispatch']) {
+    assert.equal((await owner('orders/' + checkout.id + '/' + action, { body: {} })).status, 200)
+  }
+
+  const webhook = (eventType, secret = 'fixture-webhook') => call('/shipping/lalamove/' + secret, {
+    body: { eventType, data: { order: { orderId: 'shipment-1' } } },
+  })
+  assert.equal((await webhook('ORDER_STATUS_CHANGED', 'wrong')).status, 401)
+  for (const [providerStatus, eventType, appStatus] of [
+    ['ON_GOING', 'DRIVER_ARRIVED', 'DRIVER_ARRIVED'],
+    ['PICKED_UP', 'ORDER_STATUS_CHANGED', 'PICKED_UP'],
+    ['PICKED_UP', 'DELIVERING', 'DELIVERING'],
+    ['COMPLETED', 'ORDER_STATUS_CHANGED', 'DELIVERED'],
+  ]) {
+    await sandboxStatus(providerStatus)
+    assert.equal((await webhook(eventType)).status, 200)
+    assert.equal((await call(path, { token })).body.status, appStatus)
+  }
+  assert.deepEqual((await call(path, { token })).body.driver,
+    { name: 'Tài xế Sandbox', phone: '0900000000', plate: '59A1-12345' })
+  assert.equal((await call(path + '/review', { token, body: { rating: 6 } })).status, 400)
+  assert.equal((await call(path + '/review', { token, body: { rating: 5, comment: 'Đúng giờ' } })).status, 200)
+  assert.equal((await call(path + '/review', { token, body: { rating: 4 } })).status, 409)
+  await restart()
+  assert.deepEqual((await call('/customer/orders', { token: randomUUID() })).body.orders, [])
+  const history = (await call('/customer/orders', { token })).body.orders
+  assert.equal(history.length, 1)
+  assert.equal(history[0].rating, 5)
+  assert.equal(history[0].reviewComment, 'Đúng giờ')
+  assert.equal(history[0].items[0].menuItemId, item.id)
+  assert.equal(history[0].items[0].toppings[0].name, 'Chả')
 })

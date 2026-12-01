@@ -77,6 +77,18 @@ Ví dụ dữ liệu tạo đơn từ backend Khách.
 
 Đơn online cần `payment: "ONLINE"` và `paid: true` sau khi xác nhận thanh toán, kèm `paymentReference` để hoàn tiền. Có thể gửi thêm `deliveryCoordinates: {latitude, longitude}` và `customerToken` (FCM token do backend Khách lấy từ khách đặt đơn). Cần chốt cấu trúc giá từng dòng và ID món/size/topping với Tân cho tính tiền và đặt lại đơn.
 
+## Chạy Lalamove Sandbox trực tiếp
+
+Bật backend bằng `npm --prefix backend start` từ thư mục gốc. `npm start` đọc `backend/.env` nếu file có mặt. Giữ `LALAMOVE_API_KEY` và `LALAMOVE_API_SECRET` chỉ trong file này hoặc biến môi trường của backend. Git bỏ qua `.env`. Khi có cả hai giá trị, Express gọi **Lalamove Sandbox** trực tiếp. Có thể đặt `LALAMOVE_MARKET` (mặc định `VN`) và `LALAMOVE_SERVICE_TYPE` (mặc định `MOTORCYCLE`) theo dịch vụ được cấp trong Portal. Khi chưa đặt key, luồng vận chuyển demo tiếp tục hoạt động với MockProvider.
+
+1. Trong app Chủ quán, vào **Cài đặt → Sửa địa chỉ lấy hàng**, điền địa chỉ, vĩ độ, kinh độ và số điện thoại của điểm lấy thử nghiệm. Mở cửa quán và tạo món trong thực đơn.
+2. Trong app Khách bản debug, thêm món rồi vào **Thanh toán**. Nhập địa chỉ, tên, số điện thoại và ghi chú. Nếu Android không tìm được tọa độ, nhập vĩ độ và kinh độ bằng dấu phẩy, ví dụ `10.7769, 106.7009`. Nhãn **Báo giá Lalamove Sandbox** xác nhận phí và khoảng cách đã lấy từ API. Dùng **Lấy lại báo giá** nếu giá đã hết hạn.
+3. Đặt đơn với **Thanh toán Online Sandbox**. Đây là ví demo của app. Luồng Sandbox trực tiếp hiện tạo chuyến **không thu hộ**. Bên Quán, bấm **Xác nhận → Đóng gói → Gọi Shipper**. Backend lưu mã chuyến. Nếu phải báo giá lại và phí đổi, cần xác nhận phí mới với khách. Nếu kết quả tạo chuyến không rõ, kiểm tra Lalamove Portal trước khi thử lại để tránh tạo trùng.
+4. Backend kiểm tra các chuyến đang giao định kỳ. Để nhận webhook ngay, đặt một giá trị ngẫu nhiên dài cho `LALAMOVE_WEBHOOK_SECRET` và đăng ký URL HTTPS công khai dạng `https://<host>/shipping/lalamove/<secret>` trong Portal. Chỉ công khai đường dẫn webhook cần thiết. Sau khi nhận webhook, backend đọc lại trạng thái và chi tiết tài xế từ Lalamove. Mốc nào xuất hiện phụ thuộc vào dữ liệu thị trường và loại xe trả về.
+5. Với push, cấu hình `FCM_SERVICE_ACCOUNT_FILE` trỏ tới file tài khoản dịch vụ của cùng Firebase project với app. Sau khi đăng nhập ở vai trò Khách, cấp quyền thông báo. App gửi device token và dùng kênh `order_updates` có rung. Sau khi chuyến giao thành công, dùng **Lịch sử đơn** để đánh giá hoặc đặt lại. Lịch sử Express được khôi phục trên cùng bản cài app và cùng file dữ liệu backend.
+
+[Xem tài liệu Lalamove API](https://developers.lalamove.com/)
+
 ## Cấu hình tích hợp thật
 
 - **Vận chuyển.** Đặt `SHIPPING_PROVIDER` là `ahamove` hoặc `lalamove`, `SHIPPING_ADAPTER_URL` (HTTPS), `SHIPPING_ADAPTER_TOKEN` và `SHIPPING_WEBHOOK_SECRET`. Adapter nhận `provider`, `orderId`, `pickupAddress`, `deliveryAddress`, `pickupCoordinates`, `deliveryCoordinates`, `cod`, `note`, cùng header `Idempotency-Key` theo mã đơn. Adapter trả `shipmentId` và có thể trả `driver: {name, phone, plate}`. Adapter đối tác xác thực webhook gốc rồi chuyển trạng thái về `POST /shipping/webhook` với bearer `SHIPPING_WEBHOOK_SECRET`, `shipmentId`, `status` và tùy chọn `driver`. Luồng v2 là `PENDING → CONFIRMED → PACKED → FINDING_DRIVER → DRIVER_ARRIVED → PICKED_UP → DELIVERING → DELIVERED`, với `REJECTED` khi từ chối đơn mới. Webhook `DRIVER_ASSIGNED` cập nhật thông tin tài xế trong `FINDING_DRIVER`. Mapping và thông tin bắt buộc theo AhaMove/Lalamove cần chốt theo nhà cung cấp và sandbox.

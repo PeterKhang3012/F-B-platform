@@ -63,9 +63,33 @@ internal class StoreApi {
         api.request("/shop/status")
     }
 
-    suspend fun placeOrder(order: Order, key: String): JSONObject = withContext(Dispatchers.IO) {
+    suspend fun shippingConfig(): JSONObject = withContext(Dispatchers.IO) {
+        api.request("/shipping/config")
+    }
+
+    suspend fun shippingQuote(address: String, latitude: Double, longitude: Double): JSONObject =
+        withContext(Dispatchers.IO) {
+            api.request("/shipping/quote", JSONObject().put("address", address)
+                .put("latitude", latitude).put("longitude", longitude))
+        }
+
+    suspend fun history(key: String): List<JSONObject> = withContext(Dispatchers.IO) {
+        JsonApi().apply { token = key }.request("/customer/orders").getJSONArray("orders").objects()
+    }
+
+    suspend fun review(id: String, key: String, rating: Int, comment: String): JSONObject =
+        withContext(Dispatchers.IO) {
+            JsonApi().apply { token = key }.request("/customer/orders/$id/review",
+                JSONObject().put("rating", rating).put("comment", comment))
+        }
+
+    suspend fun notifications(key: String, tokenValue: String) = withContext(Dispatchers.IO) {
+        JsonApi().apply { token = key }.request("/customer/notifications", JSONObject().put("token", tokenValue))
+    }
+
+    suspend fun placeOrder(order: Order, key: String, fcmToken: String?): JSONObject = withContext(Dispatchers.IO) {
         val lines = JSONArray(order.items.map { item ->
-            JSONObject().put("name", item.menuItemName).put("size", item.selectedSize?.name ?: "Mặc định")
+            JSONObject().put("menuItemId", item.menuItemId).put("name", item.menuItemName).put("size", item.selectedSize?.name ?: "Mặc định")
                 .put("toppings", JSONArray(item.selectedToppings.map { it.name }))
                 .put("quantity", item.quantity).put("note", item.note)
         })
@@ -73,16 +97,15 @@ internal class StoreApi {
             .put("lines", lines).put("total", order.totalAmount).put("payment", if (order.isPaid) "ONLINE" else "COD")
             .put("paid", order.isPaid).put("subtotal", order.subtotal).put("shippingFee", order.shippingFee)
             .put("discountAmount", order.discountAmount).put("voucherCode", order.voucherCode ?: NULL)
+            .put("quoteId", order.shippingQuoteId ?: NULL).put("note", order.deliveryNote)
+            .put("customerName", order.deliveryAddress.recipientName).put("customerPhone", order.deliveryAddress.recipientPhone)
+        if (!fcmToken.isNullOrBlank()) request.put("customerToken", fcmToken)
         val client = JsonApi().apply { token = key }
         try {
             client.request("/customer/orders", request)
         } catch (_: java.io.IOException) {
             client.request("/customer/orders", request)
         }
-    }
-
-    suspend fun orderStatus(id: String, key: String): JSONObject = withContext(Dispatchers.IO) {
-        JsonApi().apply { token = key }.request("/customer/orders/$id")
     }
 
     private fun JSONObject.options(itemId: String, key: String): List<OptionItem> =

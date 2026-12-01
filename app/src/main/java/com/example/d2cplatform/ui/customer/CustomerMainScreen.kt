@@ -1,6 +1,12 @@
 package com.example.d2cplatform.ui.customer
 
 import androidx.compose.foundation.layout.padding
+import android.Manifest
+import android.os.Build
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Person
@@ -62,7 +68,7 @@ fun CustomerMainScreen(
     val db = remember { AppDatabase.getDatabase(context) }
     val cartRepository = remember { CartRepository(db.cartDao()) }
     val menuRepository = remember { MenuRepository() }
-    val shippingRepository = remember { ShippingRepository() }
+    val shippingRepository = remember { ShippingRepository(context) }
     val voucherRepository = remember { VoucherRepository() }
     val orderRepository = remember { OrderRepository.instance }
 
@@ -71,6 +77,13 @@ fun CustomerMainScreen(
     val authState by loginViewModel.uiState.collectAsState()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val messages = remember { SnackbarHostState() }
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(authState.isLoggedIn) {
+        if (authState.isLoggedIn && Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     LaunchedEffect(lifecycle, authState.isLoggedIn) {
         if (!authState.isLoggedIn) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -135,6 +148,7 @@ fun CustomerMainScreen(
                     onLoginSuccess = {
                         val userAddress = loginViewModel.getDeliveryAddress()
                         checkoutViewModel.updateAddress(userAddress.address)
+                        checkoutViewModel.updateRecipient(userAddress.recipientName, userAddress.recipientPhone)
                         navController.navigate(CustomerScreen.Menu.route) {
                             popUpTo(CustomerScreen.Login.route) { inclusive = true }
                         }

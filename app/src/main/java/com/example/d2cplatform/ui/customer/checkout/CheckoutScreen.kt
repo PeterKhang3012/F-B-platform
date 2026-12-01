@@ -39,7 +39,10 @@ fun CheckoutScreen(
     var inputAddressText by remember { mutableStateOf(uiState.address.address) }
     var inputVoucherCode by remember { mutableStateOf("") }
 
-    LaunchedEffect(Unit) { viewModel.clearCartIssues() }
+    LaunchedEffect(Unit) {
+        viewModel.clearCartIssues()
+        viewModel.refreshShippingQuote()
+    }
 
     LaunchedEffect(uiState.orderPlacedSuccess) {
         uiState.orderPlacedSuccess?.let { order ->
@@ -80,7 +83,8 @@ fun CheckoutScreen(
                     }
                     Button(
                         onClick = { viewModel.placeOrder() },
-                        enabled = cartItems.isNotEmpty() && uiState.cartIssues.isEmpty() && !uiState.isPlacingOrder && !uiState.isValidatingVoucher && !uiState.isCalculatingShipping,
+                        enabled = cartItems.isNotEmpty() && uiState.cartIssues.isEmpty() && !uiState.isPlacingOrder && !uiState.isValidatingVoucher && !uiState.isCalculatingShipping && uiState.shippingError == null &&
+                            (!uiState.usesLalamove || uiState.quoteId != null),
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
@@ -127,7 +131,7 @@ fun CheckoutScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Địa chỉ nhận hàng (AhaMove/Lalamove)", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("Địa chỉ nhận hàng", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     }
                     Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
@@ -141,17 +145,41 @@ fun CheckoutScreen(
                         singleLine = true
                     )
                     Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(uiState.deliveryNote, viewModel::updateDeliveryNote,
+                        label = { Text("Ghi chú giao hàng") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    if (uiState.usesLalamove) {
+                        OutlinedTextField(uiState.address.recipientName,
+                            { viewModel.updateRecipient(it, uiState.address.recipientPhone) },
+                            label = { Text("Tên người nhận") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                        OutlinedTextField(uiState.address.recipientPhone,
+                            { viewModel.updateRecipient(uiState.address.recipientName, it) },
+                            label = { Text("Số điện thoại người nhận") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                        OutlinedTextField(uiState.coordinates, viewModel::updateCoordinates,
+                            label = { Text("Tọa độ khi cần (vĩ độ, kinh độ)") },
+                            modifier = Modifier.fillMaxWidth(), singleLine = true)
+                        Text("Lalamove Sandbox dùng đơn không thu hộ trong bản demo.")
+                    }
                     if (uiState.isCalculatingShipping) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Đang kết nối API AhaMove/Lalamove báo giá ship...", fontSize = 13.sp, color = Color.Gray)
+                            Text("Đang lấy báo giá giao hàng…", fontSize = 13.sp, color = Color.Gray)
                         }
                     } else {
-                        Text("Khoảng cách: ${uiState.distanceKm} km", fontSize = 13.sp, color = Color.DarkGray)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Phí giao hàng: ", fontSize = 14.sp)
-                            PriceText(priceVnd = uiState.shippingFee, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        uiState.shippingError?.let {
+                            Text(it, color = MaterialTheme.colorScheme.error)
+                            TextButton(onClick = viewModel::refreshShippingQuote) { Text("Lấy lại báo giá") }
+                        }
+                        if (uiState.shippingError == null) {
+                            Text(if (uiState.usesLalamove) "Báo giá Lalamove Sandbox" else "Phí ước tính demo")
+                            Text("Khoảng cách: ${uiState.distanceKm} km", fontSize = 13.sp, color = Color.DarkGray)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Phí giao hàng: ", fontSize = 14.sp)
+                                PriceText(priceVnd = uiState.shippingFee, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            }
+                            if (uiState.usesLalamove) {
+                                TextButton(onClick = viewModel::refreshShippingQuote) { Text("Lấy lại báo giá") }
+                            }
                         }
                     }
                 }
@@ -233,13 +261,15 @@ fun CheckoutScreen(
                     }
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    PaymentMethodRow(
-                        title = "Thanh toán tiền mặt (COD)",
-                        subtitle = "Thanh toán cho tài xế khi nhận hàng",
-                        selected = uiState.paymentMethod == PaymentMethod.COD,
-                        onClick = { viewModel.setPaymentMethod(PaymentMethod.COD) }
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    if (!uiState.usesLalamove) {
+                        PaymentMethodRow(
+                            title = "Thanh toán tiền mặt (COD)",
+                            subtitle = "Thanh toán cho tài xế khi nhận hàng",
+                            selected = uiState.paymentMethod == PaymentMethod.COD,
+                            onClick = { viewModel.setPaymentMethod(PaymentMethod.COD) }
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
                     PaymentMethodRow(
                         title = "Thanh toán Online Sandbox",
                         subtitle = "Giả lập thanh toán thẻ/ví điện tử (Trừ tiền tự động)",

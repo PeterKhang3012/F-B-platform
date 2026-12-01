@@ -35,10 +35,19 @@ fun OrderHistoryScreen(
     onNavigateToTracking: (String) -> Unit
 ) {
     val orders by viewModel.orders.collectAsState()
+    val message by viewModel.message.collectAsState()
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(message) {
+        message?.let {
+            snackbar.showSnackbar(it)
+            viewModel.clearMessage()
+        }
+    }
     var selectedOrderForReview by remember { mutableStateOf<Order?>(null) }
     val dateFormat = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()) }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text("Lịch sử đơn hàng", fontWeight = FontWeight.Bold) },

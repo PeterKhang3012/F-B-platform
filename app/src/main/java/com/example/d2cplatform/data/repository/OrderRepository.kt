@@ -1,5 +1,8 @@
 package com.example.d2cplatform.data.repository
 
+import android.content.Context
+import com.example.d2cplatform.data.remote.objects
+
 import com.example.d2cplatform.data.model.CartItem
 import com.example.d2cplatform.data.model.DeliveryAddress
 import com.example.d2cplatform.data.model.DriverInfo
@@ -31,13 +34,27 @@ class OrderRepository {
     private val firestore = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
 
     private val storeApi = StoreApi()
-    private val remoteOrders = mutableMapOf<String, String>()
+    private val remoteOrders = mutableSetOf<String>()
+    private lateinit var deviceKey: String
+    @Volatile private var fcmToken: String? = null
+    private var registeredFcmToken: String? = null
+
+    fun initialize(context: Context) {
+        val preferences = context.getSharedPreferences("customer_orders", Context.MODE_PRIVATE)
+        deviceKey = preferences.getString("device_key", null) ?: UUID.randomUUID().toString().also {
+            preferences.edit().putString("device_key", it).apply()
+        }
+    }
+
+    fun updateFcmToken(token: String) {
+        fcmToken = token
+    }
     private val confirmations = mutableSetOf<String>()
     private var pendingPlacement: Pair<Order, String>? = null
 
     fun getOrders(): Flow<List<Order>> = ordersState
 
-    fun getAllOrdersSnapshot(): List<Order> = ordersState.value
+    fun getAllOrdersSnapshot(): List<Order> = ordersState.value.filterNot { it.id in remoteOrders }
 
     fun getOrderById(orderId: String): Flow<Order?> = ordersState.map { list ->
         list.find { it.id == orderId }
@@ -73,12 +90,12 @@ class OrderRepository {
             val retry = pendingPlacement?.takeIf { (previous, _) ->
                 previous.copy(id = newOrder.id, createdAt = newOrder.createdAt, updatedAt = newOrder.updatedAt) == newOrder
             }
-            val (request, key) = retry ?: (newOrder to UUID.randomUUID().toString())
+            val (request, key) = retry ?: (newOrder to deviceKey)
             pendingPlacement = request to key
             try {
-                val status = storeApi.placeOrder(request, key)
+                val status = storeApi.placeOrder(request, key, fcmToken)
                 newOrder = applyRemoteStatus(request, status)
-                remoteOrders[request.id] = key
+                remoteOrders.add(request.id)
                 pendingPlacement = null
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -122,30 +139,78 @@ class OrderRepository {
         }
 
         val messages = mutableListOf<String>()
-        for ((id, key) in remoteOrders.toMap()) {
-            val order = ordersState.value.find { it.id == id } ?: continue
-            if (order.status in setOf(OrderStatus.DELIVERED, OrderStatus.REJECTED) && id in confirmations) continue
-            val data = try {
-                storeApi.orderStatus(id, key)
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                continue
+        val history = try {
+            val token = fcmToken
+            if (token != null && token != registeredFcmToken) {
+                try {
+                    storeApi.notifications(deviceKey, token)
+                    registeredFcmToken = token
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                }
             }
-            ordersState.update { list -> list.map { if (it.id == id) applyRemoteStatus(it, data) else it } }
-            if (data.optBoolean("confirmed") && confirmations.add(id)) {
+            storeApi.history(deviceKey)
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            return emptyList()
+        }
+        val known = ordersState.value.associateBy { it.id }
+        val orders = history.map { data ->
+            val id = data.getString("id")
+            val previous = known[id]
+            remoteOrders.add(id)
+            if (data.optBoolean("confirmed") && confirmations.add(id) &&
+                (previous != null || data.optString("status") == "CONFIRMED")) {
                 messages.add("Quán đang chuẩn bị món")
             }
+            applyRemoteStatus(previous ?: parseOrder(data), data)
+        }
+        ordersState.update { current ->
+            val remoteIds = orders.mapTo(mutableSetOf()) { it.id }
+            (orders + current.filterNot { it.id in remoteIds }).sortedByDescending { it.createdAt }
         }
         return messages
     }
 
+    private fun parseOrder(data: JSONObject): Order {
+        val paid = data.optBoolean("paid")
+        val payment = if (data.optString("payment") == "ONLINE") PaymentMethod.ONLINE_SANDBOX else PaymentMethod.COD
+        val total = data.optLong("total")
+        val items = data.optJSONArray("items").objects().mapIndexed { index, row ->
+            val id = row.getString("menuItemId")
+            fun option(value: JSONObject, type: String): OptionItem {
+                val name = value.getString("name")
+                return OptionItem("$id:$type:$name", name, value.getLong("surcharge"))
+            }
+            CartItem(cartItemId = "${data.getString("id")}-$index", menuItemId = id,
+                menuItemName = row.getString("menuItemName"), basePrice = row.getLong("basePrice"),
+                selectedSize = option(row.getJSONObject("size"), "sizes"),
+                selectedToppings = row.getJSONArray("toppings").objects().map { option(it, "toppings") },
+                note = row.optString("note"), quantity = row.getInt("quantity"))
+        }
+        return Order(id = data.getString("id"), items = items,
+            deliveryAddress = DeliveryAddress(address = data.optString("address"),
+                recipientName = data.optString("customerName"), recipientPhone = data.optString("customerPhone")),
+            subtotal = data.optLong("subtotal"), shippingFee = data.optLong("shippingFee"),
+            deliveryNote = data.optString("note"),
+            voucherCode = data.optString("voucherCode").takeIf { it.isNotBlank() },
+            discountAmount = data.optLong("discountAmount"), totalAmount = total,
+            paymentMethod = payment, isPaid = paid, codAmount = if (payment == PaymentMethod.COD) total else 0,
+            paymentStatus = if (paid) PaymentStatus.PAID else PaymentStatus.UNPAID,
+            createdAt = data.optLong("createdAt"))
+    }
+
     private fun applyRemoteStatus(order: Order, data: JSONObject): Order {
         val raw = data.optString("status")
-        val status = if (raw == "PENDING") OrderStatus.PLACED
+        val providerStatus = data.optString("providerStatus")
+        val status = if (providerStatus in listOf("CANCELED", "CANCELLED", "REJECTED", "EXPIRED")) OrderStatus.CANCELLED
+            else if (raw == "PENDING") OrderStatus.PLACED
             else OrderStatus.entries.find { it.name == raw } ?: order.status
         val driver = data.optJSONObject("driver")
         return order.copy(
             status = status,
+            rating = data.optInt("rating").takeIf { it in 1..5 },
+            reviewComment = data.optString("reviewComment").takeIf { it.isNotBlank() },
             updatedAt = data.optLong("updatedAt", order.updatedAt),
             rejectionReason = data.optString("reason").takeIf { it.isNotBlank() } ?: order.rejectionReason,
             driverInfo = driver?.let { DriverInfo(it.optString("name"), it.optString("phone"), it.optString("plate")) }
@@ -224,6 +289,13 @@ class OrderRepository {
     }
 
     suspend fun submitReview(orderId: String, rating: Int, comment: String): Boolean {
+        if (rating !in 1..5) return false
+        if (orderId in remoteOrders) {
+            val updated = storeApi.review(orderId, deviceKey, rating, comment)
+            ordersState.update { list -> list.map { if (it.id == orderId) applyRemoteStatus(it, updated) else it } }
+            return true
+        }
+
         val currentList = ordersState.value.toMutableList()
         val index = currentList.indexOfFirst { it.id == orderId }
         if (index != -1 && currentList[index].status == OrderStatus.DELIVERED) {

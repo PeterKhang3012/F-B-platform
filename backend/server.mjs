@@ -3,6 +3,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { advanceDelivery, deliveryStatuses, coordinates, integer, reject, scheduleEntry, shopStatus, text } from './domain.mjs'
 import { HttpShippingProvider, MockShippingProvider } from './shipping.mjs'
+import { LalamoveProvider, lalamoveStage } from './lalamove.mjs'
 import { integrationsFromEnvironment } from './integrations.mjs'
 import { voucherCode, voucherDiscount, voucherFields } from './vouchers.mjs'
 
@@ -12,12 +13,21 @@ const webhookSecret = process.env.SHIPPING_WEBHOOK_SECRET
 const integrationToken = process.env.INTEGRATION_TOKEN
 
 const statePath = process.env.OWNER_STATE_FILE || 'owner-state.json'
-const provider = process.env.SHIPPING_ADAPTER_URL
+const lalamove = process.env.LALAMOVE_API_KEY || process.env.LALAMOVE_API_SECRET
+  ? new LalamoveProvider({
+      key: process.env.LALAMOVE_API_KEY, secret: process.env.LALAMOVE_API_SECRET,
+      market: process.env.LALAMOVE_MARKET, serviceType: process.env.LALAMOVE_SERVICE_TYPE,
+    })
+  : null
+const provider = lalamove ?? (process.env.SHIPPING_ADAPTER_URL
   ? new HttpShippingProvider(process.env.SHIPPING_PROVIDER, process.env.SHIPPING_ADAPTER_URL, process.env.SHIPPING_ADAPTER_TOKEN)
-  : demo ? new MockShippingProvider() : null
+  : demo ? new MockShippingProvider() : null)
 const integrations = integrationsFromEnvironment()
 const sessions = new Map()
 const ordersBeingDispatched = new Set()
+const quotes = new Map()
+const shipmentsBeingSynced = new Map()
+const lalamoveWebhookSecret = process.env.LALAMOVE_WEBHOOK_SECRET
 
 function seed() {
   const now = Date.now()
@@ -96,7 +106,7 @@ function event(order, type, data = {}) {
 }
 
 function ownerOrderView(order) {
-  const { customerKey, customerToken, paymentReference, ...visible } = order
+  const { customerKey, customerToken, paymentReference, shippingQuote, ...visible } = order
   return visible
 }
 
@@ -122,6 +132,107 @@ function options(entries, label, minimum, availability = false) {
   }))
   if (new Set(mapped.map(entry => entry.name)).size !== mapped.length) reject(label + ' bị trùng')
   return mapped
+}
+
+function pickupPoint() {
+  return {
+    address: text(state.shop.address, 'Địa chỉ quán', 500),
+    ...coordinates(state.shop.latitude, state.shop.longitude),
+  }
+}
+
+function samePoint(first, second) {
+  return first.address === second.address && first.latitude === second.latitude &&
+    first.longitude === second.longitude
+}
+
+async function dispatchSandbox(order) {
+  if (order.dispatchUncertain) reject('Cần đối soát chuyến trong Lalamove Portal trước khi gọi lại', 409)
+  if (!order.paid) reject('Chưa cấu hình thu hộ COD cho Lalamove Sandbox', 409)
+  if (!order.deliveryCoordinates || !order.customerName || !order.customerPhone) {
+    reject('Đơn thiếu tọa độ hoặc thông tin liên hệ người nhận', 409)
+  }
+  const pickup = pickupPoint()
+  const delivery = { address: order.address, ...order.deliveryCoordinates }
+  const stored = order.shippingQuote
+  if (!stored) reject('Đơn cần được đặt bằng báo giá Lalamove Sandbox', 409)
+  if (!samePoint(stored.pickup, pickup)) reject('Địa chỉ lấy hàng đã đổi sau khi khách đặt đơn', 409)
+  const quote = stored.expiresAt > Date.now() ? stored : await lalamove.quote(pickup, delivery)
+  if (quote.fee !== order.shippingFee) reject('Báo giá đã đổi. Cần xác nhận lại phí với khách trước khi giao.', 409)
+
+  const request = {
+    quote,
+    pickupName: text(state.shop.name, 'Tên người gửi', 100),
+    pickupPhone: text(state.shop.phone, 'SĐT người gửi', 32),
+    deliveryName: order.customerName,
+    deliveryPhone: order.customerPhone,
+    cod: 0,
+    note: order.note,
+  }
+  // Preserve an ambiguous attempt across restarts. A timeout can occur after Lalamove creates a trip.
+  order.dispatchUncertain = true
+  try {
+    save()
+  } catch (error) {
+    delete order.dispatchUncertain
+    throw error
+  }
+  try {
+    const shipment = await lalamove.dispatch(request)
+    order.shippingProvider = 'lalamove'
+    delete order.dispatchUncertain
+    return shipment
+  } catch (error) {
+    if (error.providerStatus >= 400 && error.providerStatus < 500 && ![408, 409].includes(error.providerStatus)) {
+      delete order.dispatchUncertain
+      save()
+      throw error
+    }
+    reject('Chưa rõ Lalamove đã tạo chuyến hay chưa. Kiểm tra Portal trước khi thử lại.', 502)
+  }
+}
+
+async function updateSandboxShipment(order, eventType) {
+  const snapshot = await lalamove.getOrder(order.shipmentId)
+  let stage = lalamoveStage(snapshot.status)
+  if (eventType === 'DRIVER_ARRIVED' && snapshot.status === 'ON_GOING') stage = 'DRIVER_ARRIVED'
+  if (eventType === 'DELIVERING' && snapshot.status === 'PICKED_UP') stage = 'DELIVERING'
+  let changed = order.providerStatus !== snapshot.status
+  order.providerStatus = snapshot.status
+  if (snapshot.driverId && (!order.driver?.name || !order.driver?.phone || !order.driver?.plate ||
+      snapshot.driverId !== order.providerDriverId)) {
+    try {
+      const driver = await lalamove.getDriver(order.shipmentId, snapshot.driverId)
+      if (JSON.stringify(driver) !== JSON.stringify(order.driver)) {
+        order.driver = driver
+        changed = true
+      }
+      order.providerDriverId = snapshot.driverId
+    } catch {
+      // Driver data can become available after the first status update.
+    }
+  }
+  if (stage === 'DRIVER_ASSIGNED' && order.status === 'FINDING_DRIVER' && !order.driverAssigned) {
+    order.driverAssigned = true
+    event(order, 'ORDER_STATUS', { status: stage })
+    changed = true
+  } else if (deliveryStatuses.indexOf(stage) > deliveryStatuses.indexOf(order.status)) {
+    order.status = stage
+    event(order, 'ORDER_STATUS', { status: stage })
+    changed = true
+  }
+  if (changed) {
+    order.updatedAt = Date.now()
+    save()
+  }
+}
+
+function syncSandboxShipment(order, eventType) {
+  const existing = shipmentsBeingSynced.get(order.id)
+  if (existing) return eventType ? existing.then(() => syncSandboxShipment(order, eventType)) : existing
+  const pending = updateSandboxShipment(order, eventType).finally(() => shipmentsBeingSynced.delete(order.id))
+  shipmentsBeingSynced.set(order.id, pending)
+  return pending
 }
 
 async function ownerOrderAction(order, action, body) {
@@ -151,7 +262,7 @@ async function ownerOrderAction(order, action, body) {
       if (order.status !== 'PACKED' || ordersBeingDispatched.has(order.id)) reject('Đơn chưa sẵn sàng gọi shipper', 409)
       ordersBeingDispatched.add(order.id)
       try {
-        const shipment = await provider.dispatch({
+        const shipment = lalamove ? await dispatchSandbox(order) : await provider.dispatch({
           orderId: order.id, pickupAddress: state.shop.address, deliveryAddress: order.address,
           pickupCoordinates: coordinates(state.shop.latitude, state.shop.longitude),
           deliveryCoordinates: order.deliveryCoordinates,
@@ -167,7 +278,7 @@ async function ownerOrderAction(order, action, body) {
       }
       break
     case 'demo-next': {
-      if (!demo) reject('Không tìm thấy thao tác', 404)
+      if (!demo || lalamove || provider instanceof HttpShippingProvider) reject('Không tìm thấy thao tác', 404)
       const index = deliveryStatuses.indexOf(order.status)
       const next = deliveryStatuses[index + 1]
       if (index < 0 || !next) reject('Đơn không còn bước giao tiếp theo', 409)
@@ -205,11 +316,32 @@ function newOrder(body, orderId, now) {
   return order
 }
 
+function checkoutItems(order, lines) {
+  if (!lines.some(line => line.menuItemId)) return null
+  return order.lines.map((line, index) => {
+    const item = state.items.find(row => row.id === lines[index].menuItemId)
+    const size = item?.sizes.find(option => option.name === line.size)
+    const toppings = line.toppings.map(name => item?.toppings.find(option => option.name === name && option.available))
+    if (!item?.available || !size || toppings.some(option => !option)) {
+      reject('Thực đơn đã thay đổi. Vui lòng cập nhật giỏ hàng.', 409)
+    }
+    return {
+      menuItemId: item.id, menuItemName: item.name, basePrice: item.price,
+      size, toppings, note: line.note, quantity: line.quantity,
+    }
+  })
+}
+
 function customerOrderView(order) {
   const confirmed = state.events.some(entry => entry.orderId === order.id && entry.status === 'CONFIRMED')
   return {
     id: order.id, status: order.status, confirmed, updatedAt: order.updatedAt,
     reason: order.reason, refundStatus: order.refundStatus, driver: order.driver,
+    providerStatus: order.providerStatus, createdAt: order.createdAt,
+    address: order.address, note: order.note, customerName: order.customerName, customerPhone: order.customerPhone,
+    items: order.checkoutItems, subtotal: order.subtotal, shippingFee: order.shippingFee,
+    discountAmount: order.discountAmount, voucherCode: order.voucherCode, total: order.total,
+    payment: order.payment, paid: order.paid, rating: order.rating, reviewComment: order.reviewComment,
   }
 }
 
@@ -220,17 +352,73 @@ async function route(req) {
   const now = Date.now()
 
   if (url.pathname === '/health' && method === 'GET') return { ok: true }
+  if (url.pathname === '/shipping/config' && method === 'GET') {
+    return { provider: lalamove ? 'lalamove' : 'demo', supportsCod: !lalamove }
+  }
+  if (url.pathname === '/shipping/quote' && method === 'POST') {
+    if (!lalamove) reject('Chưa cấu hình Lalamove Sandbox', 503)
+    const body = await json(req)
+    const delivery = {
+      address: text(body.address, 'Địa chỉ giao', 500),
+      ...coordinates(body.latitude, body.longitude),
+    }
+    const pickup = pickupPoint()
+    for (const [id, quote] of quotes) if (quote.expiresAt <= now) quotes.delete(id)
+    if (quotes.size >= 2000) reject('Máy chủ đang có quá nhiều báo giá. Vui lòng thử lại sau.', 503)
+    const quote = await lalamove.quote(pickup, delivery)
+    const quoteId = randomUUID()
+    quotes.set(quoteId, { ...quote, pickup, delivery })
+    const { fee, distanceKm, expiresAt } = quote
+    return { quoteId, fee, distanceKm, expiresAt, provider: 'lalamove' }
+  }
+  if (area === 'shipping' && resource === 'lalamove' && id && !action && method === 'POST') {
+    if (!lalamove || !secureEquals(id, lalamoveWebhookSecret)) reject('Webhook chưa xác thực', 401)
+    const body = await json(req)
+    const shipmentId = String(body.data?.order?.orderId ?? '')
+    const order = state.orders.find(row => row.shippingProvider === 'lalamove' && row.shipmentId === shipmentId)
+    if (order) await syncSandboxShipment(order, body.eventType)
+    return { ok: true }
+  }
   if (url.pathname === '/shop/status' && method === 'GET') {
     const status = shopStatus(state.shop, now)
     return { status, busyUntil: status === 'BUSY' ? state.shop.busyUntil : 0 }
   }
-  if (demo && area === 'customer' && resource === 'orders' && !action) {
+  if (demo && area === 'customer' && ['orders', 'notifications'].includes(resource)) {
     const key = text(bearer(req), 'Khóa đơn', 100)
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(key)) reject('Khóa đơn không hợp lệ', 401)
-    if (method === 'GET' && id) {
+    if (resource === 'notifications' && method === 'POST' && !id) {
+      const body = await json(req)
+      const token = text(body.token, 'Token FCM', 4096)
+      const own = state.orders.filter(row => secureEquals(key, row.customerKey) && row.customerToken !== token)
+      for (const order of own) order.customerToken = token
+      if (own.length) save()
+      return { ok: true }
+    }
+    if (resource !== 'orders') reject('Không tìm thấy đường dẫn', 404)
+    if (method === 'GET' && !id) {
+      return { orders: state.orders.filter(row => secureEquals(key, row.customerKey)).map(customerOrderView) }
+    }
+    if (id) {
       const order = state.orders.find(row => row.id === id && secureEquals(key, row.customerKey))
       if (!order) reject('Không tìm thấy đơn', 404)
-      return customerOrderView(order)
+      if (method === 'GET' && !action) return customerOrderView(order)
+      if (method === 'POST' && action === 'review') {
+        if (order.status !== 'DELIVERED') reject('Chỉ đánh giá đơn đã giao', 409)
+        if (order.rating) reject('Đơn đã được đánh giá', 409)
+        const body = await json(req)
+        const rating = integer(body.rating, 'Số sao', 1, 5)
+        if (order.rating) reject('Đơn đã được đánh giá', 409)
+        order.rating = rating
+        order.reviewComment = typeof body.comment === 'string' ? body.comment.trim().slice(0, 1000) : ''
+        try {
+          save()
+        } catch (error) {
+          delete order.rating
+          delete order.reviewComment
+          throw error
+        }
+        return customerOrderView(order)
+      }
     }
     if (method === 'POST' && !id) {
       const body = await json(req)
@@ -244,6 +432,28 @@ async function route(req) {
       const order = newOrder(body, orderId, Date.now())
       const subtotal = integer(body.subtotal, 'Tổng tiền món')
       const fee = integer(body.shippingFee, 'Phí giao hàng')
+      if (lalamove) {
+        if (!order.paid) reject('Chưa cấu hình thu hộ COD cho Lalamove Sandbox', 409)
+        const quote = quotes.get(body.quoteId)
+        if (!quote || quote.expiresAt <= Date.now() || quote.fee !== fee ||
+            quote.delivery.address !== order.address || !samePoint(quote.pickup, pickupPoint())) {
+          reject('Báo giá không còn hiệu lực. Hãy lấy báo giá mới.', 409)
+        }
+        order.shippingQuote = quote
+        order.deliveryCoordinates = coordinates(quote.delivery.latitude, quote.delivery.longitude)
+        order.customerName = text(body.customerName, 'Tên người nhận', 100)
+        order.customerPhone = text(body.customerPhone, 'SĐT người nhận', 32)
+      }
+      order.shippingFee = fee
+      order.checkoutItems = checkoutItems(order, body.lines)
+      if (order.checkoutItems) {
+        const currentSubtotal = order.checkoutItems.reduce((sum, item) => sum + item.quantity *
+          (item.basePrice + item.size.surcharge + item.toppings.reduce((extra, option) => extra + option.surcharge, 0)), 0)
+        if (currentSubtotal !== subtotal) reject('Giá món đã thay đổi. Vui lòng cập nhật giỏ hàng.', 409)
+      } else if (lalamove) {
+        reject('Thiếu mã món của thực đơn', 400)
+      }
+      order.subtotal = subtotal
       const discount = integer(body.discountAmount, 'Giảm giá')
       const voucher = body.voucherCode && state.vouchers.find(row => row.code === voucherCode(body.voucherCode))
       if (body.voucherCode && !voucher) reject('Mã voucher không tồn tại', 404)
@@ -252,6 +462,8 @@ async function route(req) {
         reject('Tổng tiền hoặc mức giảm đã đổi. Vui lòng kiểm tra lại giỏ hàng.', 409)
       }
       order.customerKey = key
+      order.discountAmount = discount
+      if (voucher) order.voucherCode = voucher.code
       if (voucher) voucher.timesUsed++
       state.orders.unshift(order)
       try {
@@ -261,6 +473,7 @@ async function route(req) {
         if (voucher) voucher.timesUsed--
         throw error
       }
+      if (lalamove) quotes.delete(body.quoteId)
       return customerOrderView(order)
     }
   }
@@ -315,7 +528,7 @@ async function route(req) {
     const body = await json(req)
     text(body.shipmentId, 'Mã chuyến giao')
     const order = state.orders.find(row => row.shipmentId && row.shipmentId === body.shipmentId)
-    if (!order) reject('Không tìm thấy chuyến giao', 404)
+    if (!order || order.shippingProvider === 'lalamove') reject('Không tìm thấy chuyến giao', 404)
     if (advanceDelivery(order, body.status, body.driver, now)) {
       event(order, 'ORDER_STATUS', { status: body.status, driver: order.driver })
       save()
@@ -360,7 +573,7 @@ async function route(req) {
   if (resource === 'dashboard' && method === 'GET') {
     return {
       shop: { ...state.shop, status: shopStatus(state.shop, now) },
-      groups: state.groups, items: state.items, vouchers: state.vouchers, demo,
+      groups: state.groups, items: state.items, vouchers: state.vouchers, demo: demo && provider instanceof MockShippingProvider,
       orders: state.orders.map(order => ({
         ...ownerOrderView(order), late: deliveryStatuses.includes(order.status) && order.status !== 'DELIVERED'
           && now - order.createdAt >= 45 * 60_000,
@@ -488,6 +701,16 @@ setInterval(() => {
       state.shop.busyUntil = expired
       console.error(error.message)
     }
+  }
+}, 15000).unref()
+
+if (lalamove) setInterval(() => {
+  for (const order of state.orders.filter(row =>
+    row.shippingProvider === 'lalamove' && row.shipmentId &&
+    (row.status !== 'DELIVERED' || !row.driver?.plate) &&
+    !['CANCELED', 'CANCELLED', 'REJECTED', 'EXPIRED'].includes(row.providerStatus)
+  )) {
+    syncSandboxShipment(order).catch(error => console.error('Không đồng bộ được đơn Lalamove:', error.message))
   }
 }, 15000).unref()
 

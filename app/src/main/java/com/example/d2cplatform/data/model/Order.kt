@@ -14,6 +14,8 @@ data class Order(
     val extraItemSubtotal: Long = 0L, // Tiền món thêm (Topping)
     val subtotal: Long = 0L, // Tiền món + Tiền món thêm
     val shippingFee: Long = 0L,
+    val shippingQuoteId: String? = null,
+    val deliveryNote: String = "",
     val voucherCode: String? = null,
     val discountAmount: Long = 0L,
     val totalAmount: Long = 0L,

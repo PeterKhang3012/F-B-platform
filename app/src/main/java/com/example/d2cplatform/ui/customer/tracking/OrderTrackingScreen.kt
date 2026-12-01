@@ -107,7 +107,7 @@ fun OrderTrackingScreen(
                                 OrderStatus.DELIVERING -> "Tài xế đang trên đường giao đến bạn."
                                 OrderStatus.DELIVERED -> "Đơn hàng đã giao thành công! Cảm ơn bạn."
                                 OrderStatus.REJECTED -> currentOrder.rejectionReason ?: "Đơn hàng đã bị từ chối."
-                                OrderStatus.CANCELLED -> "Đơn hàng đã tự hủy do quán không xác nhận sau 10 phút."
+                                OrderStatus.CANCELLED -> "Chuyến giao hàng đã bị hủy hoặc hết hạn."
                             },
                             fontSize = 14.sp,
                             color = Color.DarkGray

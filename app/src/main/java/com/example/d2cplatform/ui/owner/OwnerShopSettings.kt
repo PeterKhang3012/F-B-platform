@@ -18,6 +18,7 @@ private data class ScheduleEdit(val day: Int? = null, val date: String = "", val
 
 @Composable
 internal fun OwnerShopSettings(shop: JSONObject?, connected: Boolean, change: CatalogChange) {
+    var editProfile by remember { mutableStateOf(false) }
     var edit by remember { mutableStateOf<ScheduleEdit?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
@@ -60,6 +61,10 @@ internal fun OwnerShopSettings(shop: JSONObject?, connected: Boolean, change: Ca
         return
     }
 
+    if (shop != null) {
+        TextButton(onClick = { editProfile = true }) { Text("Sửa địa chỉ lấy hàng") }
+        if (editProfile) PickupDialog(shop, change) { editProfile = false }
+    }
     Button(enabled = !saving, onClick = { mode("SCHEDULE") }) { Text("Áp dụng lịch hoạt động") }
     val week = shop?.optJSONArray("week")
     if (week != null) {
@@ -137,5 +142,50 @@ private fun ScheduleDialog(entry: ScheduleEdit, change: CatalogChange, dismiss: 
             if (entry.date.isNotBlank()) TextButton(enabled = !saving, onClick = { submit(true) }) { Text("Dùng lịch tuần") }
             else TextButton(enabled = !saving, onClick = dismiss) { Text("Hủy") }
         }
+    )
+}
+
+
+@Composable
+private fun PickupDialog(shop: JSONObject, change: CatalogChange, dismiss: () -> Unit) {
+    var name by remember { mutableStateOf(shop.optString("name")) }
+    var phone by remember { mutableStateOf(shop.optString("phone")) }
+    var address by remember { mutableStateOf(shop.optString("address")) }
+    var latitude by remember { mutableStateOf(shop.optString("latitude")) }
+    var longitude by remember { mutableStateOf(shop.optString("longitude")) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!saving) dismiss() },
+        title = { Text("Điểm lấy hàng") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("Tên người gửi") }, singleLine = true)
+                OutlinedTextField(phone, { phone = it }, label = { Text("Số điện thoại") }, singleLine = true)
+                OutlinedTextField(address, { address = it }, label = { Text("Địa chỉ quán") }, singleLine = true)
+                OutlinedTextField(latitude, { latitude = it }, label = { Text("Vĩ độ") }, singleLine = true)
+                OutlinedTextField(longitude, { longitude = it }, label = { Text("Kinh độ") }, singleLine = true)
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            Button(enabled = !saving, onClick = {
+                val lat = latitude.toDoubleOrNull()
+                val lng = longitude.toDoubleOrNull()
+                if (lat == null || lng == null || lat !in -90.0..90.0 || lng !in -180.0..180.0) {
+                    error = "Nhập tọa độ hợp lệ, dùng dấu chấm cho phần thập phân."
+                } else {
+                    val body = JSONObject().put("name", name).put("phone", phone).put("address", address)
+                        .put("latitude", lat).put("longitude", lng)
+                    saving = true
+                    change("shop/profile", body, "POST") { message ->
+                        saving = false
+                        if (message == null) dismiss() else error = message
+                    }
+                }
+            }) { Text("Lưu") }
+        },
+        dismissButton = { TextButton(enabled = !saving, onClick = dismiss) { Text("Hủy") } }
     )
 }

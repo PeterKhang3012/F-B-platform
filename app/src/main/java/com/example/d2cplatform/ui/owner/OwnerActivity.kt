@@ -553,7 +553,8 @@ internal fun OwnerDashboardComposeScreen(
                     } else {
                         for (i in 0 until ordersArr.length()) {
                             val orderJson = ordersArr.getJSONObject(i)
-                            val st = orderJson.optString("status")
+                            val st = if (orderJson.optString("providerStatus") in listOf("CANCELED", "CANCELLED", "REJECTED", "EXPIRED"))
+                                "CANCELLED" else orderJson.optString("status")
 
                             val show = when(selectedFilter) {
                                 "Mới" -> st == "PENDING" || st == "PLACED"
@@ -568,7 +569,8 @@ internal fun OwnerDashboardComposeScreen(
                                     onPack = { onPackOrder(it) },
                                     onDispatch = { onDispatchOrder(it) },
                                     onReject = { showRejectDialogForOrderId = it },
-                                    onNextStatus = { onNextStatus(it) }
+                                    onNextStatus = { onNextStatus(it) },
+                                    allowDemoProgress = dashboardData?.optBoolean("demo") == true
                                 )
                             }
                         }
@@ -674,10 +676,13 @@ fun OwnerOrderItemCard(
     onPack: (String) -> Unit,
     onDispatch: (String) -> Unit,
     onReject: (String) -> Unit,
-    onNextStatus: (String) -> Unit
+    onNextStatus: (String) -> Unit,
+    allowDemoProgress: Boolean
 ) {
     val id = orderJson.optString("id")
-    val status = orderJson.optString("status")
+    val providerStatus = orderJson.optString("providerStatus")
+    val status = if (providerStatus in listOf("CANCELED", "CANCELLED", "REJECTED", "EXPIRED")) "CANCELLED"
+        else orderJson.optString("status")
     val total = orderJson.optLong("total", 0L)
     val payment = orderJson.optString("payment", "COD")
     val address = orderJson.optString("address", "")
@@ -706,6 +711,7 @@ fun OwnerOrderItemCard(
                         "PICKED_UP", "DELIVERING" -> "Đang giao"
                         "DELIVERED" -> "Hoàn thành"
                         "REJECTED" -> "Đã từ chối"
+                        "CANCELLED" -> "Chuyến đã hủy"
                         else -> status
                     },
                     containerColor = when (status) {
@@ -725,12 +731,20 @@ fun OwnerOrderItemCard(
 
             Spacer(modifier = Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Thu tiền: ", fontSize = 14.sp, color = Color.Gray)
+                Text("Tổng đơn: ", fontSize = 14.sp, color = Color.Gray)
                 PriceText(priceVnd = total, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Text(" • $payment", fontSize = 13.sp, color = Color.Gray)
             }
             Spacer(modifier = Modifier.height(4.dp))
             Text("📍 Giao đến: $address", fontSize = 13.sp, color = Color.DarkGray)
+            if (orderJson.optBoolean("late") && status != "CANCELLED") {
+                Text("Cảnh báo: Đơn giao quá lâu", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+            }
+            if (providerStatus.isNotBlank()) Text("Lalamove: $providerStatus", fontSize = 13.sp)
+            if (orderJson.optBoolean("dispatchUncertain")) {
+                Text("Kiểm tra Lalamove Portal để xác nhận chuyến", color = MaterialTheme.colorScheme.error)
+            }
+
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), color = Color.LightGray.copy(alpha = 0.5f))
 
@@ -816,7 +830,7 @@ fun OwnerOrderItemCard(
                             Text("Gọi Shipper", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                     }
-                    "FINDING_DRIVER", "DRIVER_ARRIVED", "PICKED_UP", "DELIVERING" -> {
+                    "FINDING_DRIVER", "DRIVER_ARRIVED", "PICKED_UP", "DELIVERING" -> if (allowDemoProgress) {
                         OutlinedButton(
                             onClick = { onNextStatus(id) },
                             modifier = Modifier.fillMaxWidth(),

@@ -26,11 +26,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.d2cplatform.ui.customer.CustomerMainScreen
+import com.example.d2cplatform.data.remote.FcmService
+import com.example.d2cplatform.data.repository.OrderRepository
+import com.google.firebase.messaging.FirebaseMessaging
 import com.example.d2cplatform.ui.owner.OwnerActivity
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        OrderRepository.instance.initialize(applicationContext)
+        FcmService.ensureChannel(this)
+        runCatching {
+            FirebaseMessaging.getInstance().token.addOnSuccessListener(OrderRepository.instance::updateFcmToken)
+        }
         enableEdgeToEdge()
         setContent {
             MaterialTheme {
