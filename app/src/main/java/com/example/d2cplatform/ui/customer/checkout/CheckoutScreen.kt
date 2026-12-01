@@ -39,6 +39,8 @@ fun CheckoutScreen(
     var inputAddressText by remember { mutableStateOf(uiState.address.address) }
     var inputVoucherCode by remember { mutableStateOf("") }
 
+    LaunchedEffect(Unit) { viewModel.clearCartIssues() }
+
     LaunchedEffect(uiState.orderPlacedSuccess) {
         uiState.orderPlacedSuccess?.let { order ->
             Toast.makeText(context, "Đặt hàng thành công! Mã đơn: ${order.id}", Toast.LENGTH_LONG).show()
@@ -73,9 +75,12 @@ fun CheckoutScreen(
                 color = MaterialTheme.colorScheme.surface
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
+                    if (uiState.cartIssues.isNotEmpty()) {
+                        TextButton(onClick = onNavigateBack) { Text("Về giỏ hàng để cập nhật") }
+                    }
                     Button(
                         onClick = { viewModel.placeOrder() },
-                        enabled = cartItems.isNotEmpty() && !uiState.isPlacingOrder && !uiState.isValidatingVoucher && !uiState.isCalculatingShipping,
+                        enabled = cartItems.isNotEmpty() && uiState.cartIssues.isEmpty() && !uiState.isPlacingOrder && !uiState.isValidatingVoucher && !uiState.isCalculatingShipping,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
@@ -101,6 +106,16 @@ fun CheckoutScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (uiState.cartIssues.isNotEmpty()) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Giỏ hàng có món cần cập nhật", fontWeight = FontWeight.Bold)
+                        cartItems.filter { it.cartItemId in uiState.cartIssues }.forEach { item ->
+                            Text("${item.menuItemName}: ${uiState.cartIssues.getValue(item.cartItemId).joinToString(" ")}")
+                        }
+                    }
+                }
+            }
             // Address & Shipping
             Card(
                 modifier = Modifier.fillMaxWidth(),

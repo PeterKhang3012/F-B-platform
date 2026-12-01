@@ -34,6 +34,8 @@ fun ItemDetailBottomSheet(
     val sizeGroup = menuItem.optionGroups.find { it.isRequired }
     val toppingGroup = menuItem.optionGroups.find { !it.isRequired }
 
+    val availableToppings = toppingGroup?.options.orEmpty().filter { it.isAvailable }
+
     var selectedSize by remember(sizeGroup) { mutableStateOf(sizeGroup?.options?.firstOrNull()) }
     var selectedToppings by remember(toppingGroup) { mutableStateOf<Set<OptionItem>>(emptySet()) }
     var note by remember { mutableStateOf("") }
@@ -129,7 +131,7 @@ fun ItemDetailBottomSheet(
             }
 
             // Topping Options (Chọn nhiều - Không bắt buộc)
-            if (toppingGroup != null && toppingGroup.options.isNotEmpty()) {
+            if (toppingGroup != null && availableToppings.isNotEmpty()) {
                 Text(
                     text = toppingGroup.title,
                     fontSize = 16.sp,
@@ -137,7 +139,7 @@ fun ItemDetailBottomSheet(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                toppingGroup.options.forEach { option ->
+                availableToppings.forEach { option ->
                     val isChecked = selectedToppings.contains(option)
                     Row(
                         modifier = Modifier

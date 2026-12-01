@@ -22,6 +22,7 @@ data class CheckoutUiState(
     val paymentMethod: PaymentMethod = PaymentMethod.COD,
     val isPlacingOrder: Boolean = false,
     val orderPlacedSuccess: Order? = null,
+    val cartIssues: Map<String, List<String>> = emptyMap(),
     val errorMessage: String? = null
 )
 
@@ -119,7 +120,7 @@ class CheckoutViewModel(
         val checkout = _uiState.value
         val items = cartItems.value
         if (items.isEmpty() || checkout.isPlacingOrder || checkout.isValidatingVoucher) return
-        _uiState.update { it.copy(isPlacingOrder = true, errorMessage = null, orderPlacedSuccess = null) }
+        _uiState.update { it.copy(isPlacingOrder = true, errorMessage = null, orderPlacedSuccess = null, cartIssues = emptyMap()) }
 
         viewModelScope.launch {
             val currentSubtotal = items.sumOf { it.totalPrice }
@@ -128,7 +129,11 @@ class CheckoutViewModel(
             var refundWallet = false
             try {
                 val connected = menuRepository.refresh()
-                menuRepository.checkCart(items)
+                val issues = menuRepository.cartIssues(items)
+                if (issues.isNotEmpty()) {
+                    _uiState.update { it.copy(cartIssues = issues) }
+                    return@launch
+                }
                 if (checkout.appliedVoucher != null) {
                     require(connected == checkout.usesStoreVoucher) {
                         "Kết nối thực đơn đã thay đổi. Vui lòng áp dụng lại voucher."
@@ -180,6 +185,10 @@ class CheckoutViewModel(
 
     fun clearPlacedOrder() {
         _uiState.update { it.copy(orderPlacedSuccess = null) }
+    }
+
+    fun clearCartIssues() {
+        _uiState.update { it.copy(cartIssues = emptyMap()) }
     }
 
     fun clearErrorMessage() {

@@ -84,7 +84,7 @@ fun CustomerMainScreen(
     }
 
     val menuViewModel = remember { MenuViewModel(menuRepository, cartRepository, orderRepository) }
-    val cartViewModel = remember { CartViewModel(cartRepository) }
+    val cartViewModel = remember { CartViewModel(cartRepository, menuRepository) }
     val checkoutViewModel = remember { CheckoutViewModel(cartRepository, shippingRepository, voucherRepository, orderRepository, menuRepository) }
     val historyViewModel = remember { OrderHistoryViewModel(orderRepository, cartRepository, menuRepository) }
 
@@ -155,7 +155,13 @@ fun CustomerMainScreen(
                 CartScreen(
                     viewModel = cartViewModel,
                     onNavigateBack = { navController.popBackStack() },
-                    onNavigateToCheckout = { navController.navigate(CustomerScreen.Checkout.route) }
+                    onNavigateToCheckout = { navController.navigate(CustomerScreen.Checkout.route) },
+                    onNavigateToMenu = {
+                        navController.navigate(CustomerScreen.Menu.route) {
+                            popUpTo(CustomerScreen.Menu.route)
+                            launchSingleTop = true
+                        }
+                    }
                 )
             }
 

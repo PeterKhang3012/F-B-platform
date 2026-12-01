@@ -28,10 +28,15 @@ import com.example.d2cplatform.ui.common.PriceText
 fun CartScreen(
     viewModel: CartViewModel,
     onNavigateBack: () -> Unit,
-    onNavigateToCheckout: () -> Unit
+    onNavigateToCheckout: () -> Unit,
+    onNavigateToMenu: () -> Unit
 ) {
     val cartItems by viewModel.cartItems.collectAsState()
     val subtotal by viewModel.cartSubtotal.collectAsState()
+    val issues by viewModel.issues.collectAsState()
+    val refreshError by viewModel.refreshError.collectAsState()
+    var refreshAttempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(refreshAttempt) { viewModel.refreshMenu() }
 
     Scaffold(
         topBar = {
@@ -73,6 +78,7 @@ fun CartScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                         Button(
                             onClick = onNavigateToCheckout,
+                            enabled = issues.isEmpty() && refreshError == null,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp)
                         ) {
@@ -128,6 +134,16 @@ fun CartScreen(
                     )
                 }
 
+                refreshError?.let { message ->
+                    Row(Modifier.padding(horizontal = 12.dp)) {
+                        Text(message, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { refreshAttempt++ }) { Text("Thử lại") }
+                    }
+                }
+                if (issues.isNotEmpty()) {
+                    TextButton(onClick = onNavigateToMenu) { Text("Về thực đơn để chọn lại món") }
+                }
+
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
@@ -136,6 +152,7 @@ fun CartScreen(
                     items(cartItems, key = { it.cartItemId }) { item ->
                         CartItemRow(
                             item = item,
+                            issues = issues[item.cartItemId].orEmpty(),
                             onQuantityChange = { newQty -> viewModel.updateQuantity(item.cartItemId, newQty) },
                             onDelete = { viewModel.deleteItem(item.cartItemId) }
                         )
@@ -150,7 +167,8 @@ fun CartScreen(
 fun CartItemRow(
     item: CartItem,
     onQuantityChange: (Int) -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    issues: List<String> = emptyList()
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -210,6 +228,10 @@ fun CartItemRow(
                 }
             }
 
+            issues.forEach { issue ->
+                Text(issue, color = MaterialTheme.colorScheme.error, fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 6.dp))
+            }
             Spacer(modifier = Modifier.height(12.dp))
 
             Row(

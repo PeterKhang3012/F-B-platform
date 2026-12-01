@@ -4,6 +4,9 @@ import com.example.d2cplatform.data.model.MenuItem
 import com.example.d2cplatform.data.model.OptionGroup
 import com.example.d2cplatform.data.model.OptionItem
 import com.example.d2cplatform.data.model.CartItem
+import com.example.d2cplatform.data.model.findCartIssues
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import com.example.d2cplatform.data.remote.StoreApi
 import com.example.d2cplatform.data.remote.ApiError
 import org.json.JSONException
@@ -104,7 +107,7 @@ class MenuRepository {
 
     private val api = StoreApi()
     private val refreshLock = Mutex()
-    private val menuState = MutableStateFlow<List<MenuItem>>(emptyList())
+    private val menuState = MutableStateFlow<List<MenuItem>?>(null)
     private val categoriesState = MutableStateFlow<List<String>>(emptyList())
     private val statusState = MutableStateFlow<String?>("Đang tải thực đơn…")
     private var connectedBefore = false
@@ -112,7 +115,7 @@ class MenuRepository {
     val categories = categoriesState.asStateFlow()
     val status = statusState.asStateFlow()
 
-    fun getMenu(): Flow<List<MenuItem>> = menuState
+    fun getMenu(): Flow<List<MenuItem>> = menuState.map { it.orEmpty() }
 
     // Returns whether checkout should use the connected store instead of the local demo.
     suspend fun refresh(): Boolean = refreshLock.withLock {
@@ -139,18 +142,9 @@ class MenuRepository {
         }
     }
 
-    fun checkCart(cart: List<CartItem>) {
-        val menu = menuState.value.associateBy { it.id }
-        for (line in cart) {
-            val item = menu[line.menuItemId]
-            val sizeGroup = item?.optionGroups?.firstOrNull { it.isRequired }
-            val sizes = sizeGroup?.options.orEmpty()
-            val toppings = item?.optionGroups?.firstOrNull { !it.isRequired }?.options.orEmpty()
-            require(item?.isAvailable == true && item.basePrice == line.basePrice &&
-                (sizeGroup == null || line.selectedSize in sizes) &&
-                line.selectedToppings.all { it in toppings }) {
-                "${line.menuItemName} đã đổi giá hoặc không còn lựa chọn đã chọn. Vui lòng cập nhật giỏ hàng."
-            }
-        }
-    }
+    fun cartIssues(cart: List<CartItem>): Map<String, List<String>> =
+        menuState.value?.let { findCartIssues(cart, it) }.orEmpty()
+
+    fun observeCartIssues(cart: Flow<List<CartItem>>): Flow<Map<String, List<String>>> =
+        cart.combine(menuState) { lines, menu -> menu?.let { findCartIssues(lines, it) }.orEmpty() }
 }

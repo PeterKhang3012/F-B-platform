@@ -86,8 +86,8 @@ internal class StoreApi {
     }
 
     private fun JSONObject.options(itemId: String, key: String): List<OptionItem> =
-        getJSONArray(key).objects().filter { it.optBoolean("available", true) }.map {
+        getJSONArray(key).objects().map {
             val name = it.getString("name")
-            OptionItem("$itemId:$key:$name", name, it.getLong("surcharge"))
+            OptionItem("$itemId:$key:$name", name, it.getLong("surcharge"), it.optBoolean("available", true))
         }
 }
