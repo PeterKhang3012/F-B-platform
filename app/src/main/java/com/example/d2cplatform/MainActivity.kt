@@ -1,6 +1,5 @@
 package com.example.d2cplatform
 
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -50,8 +49,8 @@ class MainActivity : ComponentActivity() {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     UniversalLoginScreen(
-                        onNavigateToOwner = {
-                            startActivity(Intent(this, OwnerActivity::class.java))
+                        onNavigateToOwner = { password ->
+                            startActivity(OwnerActivity.loginIntent(this, password))
                         }
                     )
                 }
@@ -63,7 +62,7 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UniversalLoginScreen(
-    onNavigateToOwner: () -> Unit
+    onNavigateToOwner: (String) -> Unit
 ) {
     var emailOrUsername by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -266,7 +265,7 @@ fun UniversalLoginScreen(
 
                                 isLoading = false
                                 if (roleToUse == "owner") {
-                                    onNavigateToOwner()
+                                    onNavigateToOwner(password)
                                 } else {
                                     userRoleState = "customer"
                                 }

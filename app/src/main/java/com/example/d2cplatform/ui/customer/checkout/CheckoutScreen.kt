@@ -46,7 +46,9 @@ fun CheckoutScreen(
 
     LaunchedEffect(uiState.orderPlacedSuccess) {
         uiState.orderPlacedSuccess?.let { order ->
-            Toast.makeText(context, "Đặt hàng thành công! Mã đơn: ${order.id}", Toast.LENGTH_LONG).show()
+            val message = if (uiState.orderPlacedOnServer) "Đã gửi đơn đến quán. Mã đơn: ${order.id}"
+                else "Đã tạo đơn demo trên thiết bị. Đơn chưa được gửi đến quán."
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             viewModel.clearPlacedOrder()
             onOrderPlaced(order.id)
         }

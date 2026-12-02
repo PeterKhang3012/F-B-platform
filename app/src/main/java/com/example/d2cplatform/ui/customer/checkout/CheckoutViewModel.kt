@@ -30,6 +30,7 @@ data class CheckoutUiState(
     val paymentMethod: PaymentMethod = PaymentMethod.COD,
     val isPlacingOrder: Boolean = false,
     val orderPlacedSuccess: Order? = null,
+    val orderPlacedOnServer: Boolean = false,
     val cartIssues: Map<String, List<String>> = emptyMap(),
     val errorMessage: String? = null
 )
@@ -202,7 +203,8 @@ class CheckoutViewModel(
                 refundWallet = false
                 cartRepository.clearCart()
                 _uiState.update {
-                    it.copy(orderPlacedSuccess = placedOrder, voucherCode = "", appliedVoucher = null,
+                    it.copy(orderPlacedSuccess = placedOrder, orderPlacedOnServer = connected,
+                        voucherCode = "", appliedVoucher = null,
                         discountAmount = 0L, usesStoreVoucher = false, deliveryNote = "")
                 }
             } catch (error: Exception) {

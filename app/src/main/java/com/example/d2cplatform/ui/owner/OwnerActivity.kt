@@ -1,5 +1,6 @@
 package com.example.d2cplatform.ui.owner
 
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -52,6 +53,13 @@ import java.util.concurrent.Executors
 import java.io.IOException
 
 class OwnerActivity : ComponentActivity() {
+    companion object {
+        private const val LOGIN_PASSWORD = "owner_login_password"
+
+        internal fun loginIntent(context: Context, password: String): Intent =
+            Intent(context, OwnerActivity::class.java).putExtra(LOGIN_PASSWORD, password)
+    }
+
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private var api: OwnerApi? = null
@@ -60,8 +68,7 @@ class OwnerActivity : ComponentActivity() {
     private var refreshing = false
 
     private val dashboardState = MutableStateFlow<JSONObject?>(null)
-    // Bỏ qua màn hình đăng nhập thứ 2 của chủ quán
-    private val isLoggedInState = mutableStateOf(true)
+    private val isLoggedInState = mutableStateOf(false)
     private val catalogConnected = mutableStateOf(false)
     private val dispatchError = mutableStateOf<String?>(null)
     private val errorMessageState = mutableStateOf<String?>(null)
@@ -78,8 +85,9 @@ class OwnerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // Tự động kích hoạt login nội bộ để vào thẳng dashboard
-        loginWithStoreAccount("coba_owner", "123456")
+        val loginPassword = intent.getStringExtra(LOGIN_PASSWORD)
+        intent.removeExtra(LOGIN_PASSWORD)
+        loginPassword?.takeIf { it.isNotBlank() }?.let(::loginWithStoreAccount)
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
@@ -92,8 +100,8 @@ class OwnerActivity : ComponentActivity() {
                         OwnerLoginComposeScreen(
                             errorMessage = errorMessage,
                             isLoading = isLoading,
-                            onLogin = { username, password ->
-                                loginWithStoreAccount(username, password)
+                            onLogin = { _, password ->
+                                loginWithStoreAccount(password)
                             },
                             onBackToMain = { finish() }
                         )
@@ -154,7 +162,7 @@ class OwnerActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun loginWithStoreAccount(username: String, passwordText: String) {
+    private fun loginWithStoreAccount(passwordText: String) {
         if (pendingRequest) return
         pendingRequest = true
         isLoadingState.value = true
@@ -510,6 +518,12 @@ internal fun OwnerDashboardComposeScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (!catalogConnected) {
+                Text("Chế độ demo nội bộ. Kết nối Express để xem đơn đã gửi lên máy chủ.",
+                    color = MaterialTheme.colorScheme.error)
+            } else if (dashboardData == null) {
+                Text("Đang tải dữ liệu quán…")
+            }
             when (selectedTab) {
                 0 -> {
                     // Tab 1: Đơn Hàng & Màn Hình Bếp (3.1 & 3.2)
