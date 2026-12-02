@@ -89,6 +89,10 @@ Bật backend bằng `npm --prefix backend start` từ thư mục gốc. `npm st
 
 [Xem tài liệu Lalamove API](https://developers.lalamove.com/)
 
+## Kiểm thử từ chối đơn và hoàn tiền demo
+
+Trong app Khách đã kết nối Express, kiểm tra ví trong tab **Tài khoản**, đặt một đơn bằng **Thanh toán Online Sandbox** rồi dùng **Chủ quán → Đơn & Bếp → Mới → Từ chối** trước khi xác nhận đơn. Nhập lý do để app Khách hiển thị ngay ở màn hình theo dõi. Express trừ tiền khi đặt và hoàn đúng số tiền đó vào ví demo khi từ chối. Gửi lại cùng yêu cầu không cộng tiền lần nữa. Ví theo bản cài app và file dữ liệu Express, nên có thể khởi động lại cả hai để kiểm tra số dư. Đơn COD chưa thu tiền chỉ có lý do từ chối. Dùng đơn online mới tạo bằng bản này để kiểm thử ví, vì đơn cũ hoặc đơn từ API tích hợp chưa có khoản trừ ví trong Express.
+
 ## Cấu hình tích hợp thật
 
 - **Vận chuyển.** Đặt `SHIPPING_PROVIDER` là `ahamove` hoặc `lalamove`, `SHIPPING_ADAPTER_URL` (HTTPS), `SHIPPING_ADAPTER_TOKEN` và `SHIPPING_WEBHOOK_SECRET`. Adapter nhận `provider`, `orderId`, `pickupAddress`, `deliveryAddress`, `pickupCoordinates`, `deliveryCoordinates`, `cod`, `note`, cùng header `Idempotency-Key` theo mã đơn. Adapter trả `shipmentId` và có thể trả `driver: {name, phone, plate}`. Adapter đối tác xác thực webhook gốc rồi chuyển trạng thái về `POST /shipping/webhook` với bearer `SHIPPING_WEBHOOK_SECRET`, `shipmentId`, `status` và tùy chọn `driver`. Luồng v2 là `PENDING → CONFIRMED → PACKED → FINDING_DRIVER → DRIVER_ARRIVED → PICKED_UP → DELIVERING → DELIVERED`, với `REJECTED` khi từ chối đơn mới. Webhook `DRIVER_ASSIGNED` cập nhật thông tin tài xế trong `FINDING_DRIVER`. Mapping và thông tin bắt buộc theo AhaMove/Lalamove cần chốt theo nhà cung cấp và sandbox.

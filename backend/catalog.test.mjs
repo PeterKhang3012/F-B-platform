@@ -274,3 +274,67 @@ test('Lalamove quote binds checkout, synchronizes a shipment, and preserves revi
   assert.equal(history[0].items[0].menuItemId, item.id)
   assert.equal(history[0].items[0].toppings[0].name, 'Chả')
 })
+
+test('demo checkout debits the wallet and rejection refunds exactly once across a restart', async t => {
+  const { call, owner, restart } = await startStore(t)
+  const token = randomUUID()
+  const history = async () => (await call('/customer/orders', { token })).body
+  await owner('shop/mode', { body: { mode: 'OPEN' } })
+  const order = {
+    id: 'wallet-online', payment: 'ONLINE', paid: true, address: 'Quận 1',
+    subtotal: 10000, shippingFee: 12000, discountAmount: 0, total: 22000,
+    lines: [{ name: 'Chả', size: 'Thường', toppings: [], quantity: 1 }],
+  }
+  assert.equal((await history()).walletBalance, 500000)
+  const placed = await call('/customer/orders', { token, body: order })
+  assert.equal(placed.status, 200)
+  assert.equal(placed.body.walletBalance, 478000)
+  assert.equal((await call('/customer/orders', { token, body: order })).body.walletBalance, 478000)
+  await restart()
+  assert.equal((await history()).walletBalance, 478000)
+
+  const rejection = 'orders/' + order.id + '/reject'
+  const rejected = await owner(rejection, { body: { reason: 'Hết chả' } })
+  assert.equal(rejected.status, 200)
+  assert.equal(rejected.body.refundStatus, 'REFUNDED')
+  assert.equal(rejected.body.demoRefundAmount, 22000)
+  await restart()
+  const repeated = (await owner(rejection, { body: { reason: 'Lý do khác' } })).body
+  assert.equal(repeated.reason, 'Hết chả')
+  assert.equal(repeated.demoRefundAmount, 22000)
+  const refunded = await history()
+  assert.equal(refunded.walletBalance, 500000)
+  assert.equal(refunded.orders[0].status, 'REJECTED')
+  assert.equal(refunded.orders[0].refundStatus, 'REFUNDED')
+  assert.equal(refunded.orders[0].demoRefundAmount, 22000)
+  const events = (await call('/integration/events', { token: 'integration-test' })).body
+  assert.equal(events.filter(entry =>
+    entry.orderId === order.id && entry.type === 'REFUND_STATUS' && entry.amount === 22000
+  ).length, 1)
+  assert.equal(events.some(entry => entry.orderId === order.id && entry.type === 'REFUND_REQUESTED'), false)
+
+  const cod = await call('/customer/orders', { token, body: { ...order, id: 'wallet-cod', payment: 'COD', paid: false } })
+  assert.equal(cod.body.walletBalance, 500000)
+  const codRejected = await owner('orders/wallet-cod/reject', { body: { reason: 'Hết chả' } })
+  assert.equal(codRejected.body.refundStatus, undefined)
+  assert.equal((await history()).walletBalance, 500000)
+})
+
+test('concurrent online checkouts cannot overspend the same demo wallet', async t => {
+  const { call, owner } = await startStore(t)
+  const token = randomUUID()
+  await owner('shop/mode', { body: { mode: 'OPEN' } })
+  const order = {
+    payment: 'ONLINE', paid: true, address: 'Quận 1',
+    subtotal: 300000, shippingFee: 0, discountAmount: 0, total: 300000,
+    lines: [{ name: 'Món mẫu', size: 'Lớn', toppings: [], quantity: 1 }],
+  }
+  const place = id => call('/customer/orders', { token, body: { ...order, id } })
+  const results = await Promise.all([place('wallet-race-1'), place('wallet-race-2')])
+  assert.deepEqual(results.map(response => response.status).sort(), [200, 409])
+  const history = (await call('/customer/orders', { token })).body
+  assert.equal(history.orders.length, 1)
+  assert.equal(history.walletBalance, 200000)
+  const other = (await call('/customer/orders', { token: randomUUID() })).body
+  assert.deepEqual(other, { orders: [], walletBalance: 500000 })
+})

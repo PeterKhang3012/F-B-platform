@@ -25,6 +25,8 @@ data class Order(
     val isPaid: Boolean = false,
     val status: OrderStatus = OrderStatus.PLACED,
     val rejectionReason: String? = null,
+    val refundStatus: String? = null,
+    val demoRefundAmount: Long? = null,
     val driverInfo: DriverInfo? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),

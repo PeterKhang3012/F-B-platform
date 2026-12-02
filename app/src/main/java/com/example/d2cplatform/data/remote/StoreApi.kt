@@ -73,8 +73,8 @@ internal class StoreApi {
                 .put("latitude", latitude).put("longitude", longitude))
         }
 
-    suspend fun history(key: String): List<JSONObject> = withContext(Dispatchers.IO) {
-        JsonApi().apply { token = key }.request("/customer/orders").getJSONArray("orders").objects()
+    suspend fun history(key: String): JSONObject = withContext(Dispatchers.IO) {
+        JsonApi().apply { token = key }.request("/customer/orders")
     }
 
     suspend fun review(id: String, key: String, rating: Int, comment: String): JSONObject =

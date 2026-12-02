@@ -176,7 +176,7 @@ class CheckoutViewModel(
                         }
                     }
                 }
-                if (paidOnline) {
+                if (paidOnline && !connected) {
                     check(UserSession.deduct(total)) {
                         "Số dư ví không đủ (${UserSession.walletBalance.value}đ). Vui lòng nạp thêm hoặc chọn COD!"
                     }

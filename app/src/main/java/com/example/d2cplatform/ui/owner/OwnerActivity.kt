@@ -767,6 +767,15 @@ fun OwnerOrderItemCard(
             }
             Spacer(modifier = Modifier.height(4.dp))
             Text("📍 Giao đến: $address", fontSize = 13.sp, color = Color.DarkGray)
+            if (status == "REJECTED") {
+                val reason = orderJson.optString("reason")
+                if (reason.isNotBlank()) Text("Lý do từ chối: $reason", fontSize = 13.sp)
+                when (orderJson.optString("refundStatus")) {
+                    "REFUNDED" -> Text("Đã hoàn tiền", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
+                    "REQUESTED" -> Text("Đang chờ hoàn tiền", fontSize = 13.sp)
+                    "FAILED" -> Text("Hoàn tiền chưa thành công", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                }
+            }
             if (orderJson.optBoolean("late") && status != "CANCELLED") {
                 Text("Cảnh báo: Đơn giao quá lâu", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
             }

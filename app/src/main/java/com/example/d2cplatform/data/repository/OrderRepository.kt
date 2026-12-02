@@ -50,6 +50,7 @@ class OrderRepository {
         fcmToken = token
     }
     private val confirmations = mutableSetOf<String>()
+    private var walletWriteVersion = 0
     private var pendingPlacement: Pair<Order, String>? = null
 
     fun getOrders(): Flow<List<Order>> = ordersState
@@ -95,6 +96,10 @@ class OrderRepository {
             try {
                 val status = storeApi.placeOrder(request, key, fcmToken)
                 newOrder = applyRemoteStatus(request, status)
+                if (status.has("walletBalance")) {
+                    walletWriteVersion++
+                    UserSession.updateServerBalance(status.getLong("walletBalance"))
+                }
                 remoteOrders.add(request.id)
                 pendingPlacement = null
             } catch (error: Exception) {
@@ -139,6 +144,7 @@ class OrderRepository {
         }
 
         val messages = mutableListOf<String>()
+        val walletVersionBeforeSync = walletWriteVersion
         val history = try {
             val token = fcmToken
             if (token != null && token != registeredFcmToken) {
@@ -154,8 +160,11 @@ class OrderRepository {
             if (error is CancellationException) throw error
             return emptyList()
         }
+        if (walletVersionBeforeSync == walletWriteVersion && history.has("walletBalance")) {
+            UserSession.updateServerBalance(history.getLong("walletBalance"))
+        }
         val known = ordersState.value.associateBy { it.id }
-        val orders = history.map { data ->
+        val orders = history.getJSONArray("orders").objects().map { data ->
             val id = data.getString("id")
             val previous = known[id]
             remoteOrders.add(id)
@@ -163,7 +172,13 @@ class OrderRepository {
                 (previous != null || data.optString("status") == "CONFIRMED")) {
                 messages.add("Quán đang chuẩn bị món")
             }
-            applyRemoteStatus(previous ?: parseOrder(data), data)
+            val order = applyRemoteStatus(previous ?: parseOrder(data), data)
+            if (previous != null && previous.status != OrderStatus.REJECTED && order.status == OrderStatus.REJECTED) {
+                val reason = order.rejectionReason ?: "Quán đã từ chối đơn"
+                val amount = order.demoRefundAmount
+                messages.add(if (amount == null) reason else "$reason · Đã hoàn ${amount}đ vào ví demo")
+            }
+            order
         }
         ordersState.update { current ->
             val remoteIds = orders.mapTo(mutableSetOf()) { it.id }
@@ -213,6 +228,8 @@ class OrderRepository {
             reviewComment = data.optString("reviewComment").takeIf { it.isNotBlank() },
             updatedAt = data.optLong("updatedAt", order.updatedAt),
             rejectionReason = data.optString("reason").takeIf { it.isNotBlank() } ?: order.rejectionReason,
+            refundStatus = data.optString("refundStatus").takeIf { it.isNotBlank() },
+            demoRefundAmount = data.optLong("demoRefundAmount", -1).takeIf { it >= 0 },
             driverInfo = driver?.let { DriverInfo(it.optString("name"), it.optString("phone"), it.optString("plate")) }
                 ?: order.driverInfo,
             isPaid = order.isPaid || status == OrderStatus.DELIVERED,
@@ -225,6 +242,7 @@ class OrderRepository {
     }
 
     fun updateOrderStatus(orderId: String, newStatus: OrderStatus, rejectionReason: String? = null) {
+        if (orderId in remoteOrders) return
         val currentList = ordersState.value.toMutableList()
         val index = currentList.indexOfFirst { it.id == orderId }
         if (index != -1) {
@@ -235,9 +253,11 @@ class OrderRepository {
             )
 
             // FIX LỖI "MẤT TIỀN KHÁCH HÀNG": Tự động cộng tiền hoàn vào Ví Khách Hàng khi Quán Từ Chối Đơn
-            if (newStatus == OrderStatus.REJECTED && order.isPaid) {
+            if (newStatus == OrderStatus.REJECTED && order.isPaid &&
+                order.paymentMethod == PaymentMethod.ONLINE_SANDBOX && order.paymentStatus != PaymentStatus.REFUNDED) {
                 UserSession.refund(order.totalAmount)
-                order = order.copy(paymentStatus = PaymentStatus.REFUNDED)
+                order = order.copy(paymentStatus = PaymentStatus.REFUNDED, refundStatus = "REFUNDED",
+                    demoRefundAmount = order.totalAmount)
             }
 
             // TỰ ĐỘNG CHUYỂN TRẠNG THÁI THANH TOÁN (COD) KHI GIAO THÀNH CÔNG
@@ -275,13 +295,13 @@ class OrderRepository {
     }
 
     suspend fun refundOrder(orderId: String): Boolean {
-        // Hàm này giờ chỉ để gọi updateOrderStatus, việc cộng tiền đã tự động được xử lý bên trong updateOrderStatus
+        if (orderId in remoteOrders) return false
         val order = ordersState.value.find { it.id == orderId } ?: return false
-        if (order.isPaid) {
+        if (order.isPaid && order.paymentMethod == PaymentMethod.ONLINE_SANDBOX) {
             updateOrderStatus(
                 orderId = orderId,
                 newStatus = OrderStatus.REJECTED,
-                rejectionReason = "Quán từ chối đơn - Đã tự động hoàn tiền ${order.totalAmount}đ vào ví của bạn"
+                rejectionReason = "Quán đã từ chối đơn"
             )
             return true
         }

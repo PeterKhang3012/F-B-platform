@@ -106,9 +106,47 @@ function event(order, type, data = {}) {
   state.events.push({ id: randomUUID(), orderId: order.id, type, at: Date.now(), ...data })
 }
 
+function walletBalance(orders) {
+  return orders.reduce((balance, order) =>
+    balance - (order.demoWalletRefundedAt == null ? order.demoWalletDebit ?? 0 : 0), 500_000)
+}
+
+function refundAmount(order) {
+  return order.demoWalletRefundedAt == null ? undefined : order.demoWalletDebit
+}
+
+function rejectOwnerOrder(order, body, now) {
+  if (order.status === 'REJECTED') return order
+  if (order.status !== 'PENDING') reject('Đơn đã được xử lý', 409)
+  const reason = text(body.reason, 'Lý do từ chối')
+  const rejected = { ...order, status: 'REJECTED', reason, updatedAt: now }
+  const eventCount = state.events.length
+  event(rejected, 'ORDER_STATUS', { status: rejected.status, message: reason })
+  if (order.demoWalletDebit != null) {
+    rejected.demoWalletRefundedAt = now
+    rejected.refundStatus = 'REFUNDED'
+    event(rejected, 'REFUND_STATUS', { status: 'REFUNDED', amount: order.demoWalletDebit })
+  } else if (order.paid && order.payment === 'ONLINE') {
+    rejected.refundStatus = 'REQUESTED'
+    event(rejected, 'REFUND_REQUESTED', { amount: order.total })
+  }
+
+  const index = state.orders.indexOf(order)
+  state.orders[index] = rejected
+  try {
+    save()
+  } catch (error) {
+    state.orders[index] = order
+    state.events.length = eventCount
+    throw error
+  }
+  return rejected
+}
+
 function ownerOrderView(order) {
-  const { customerKey, customerToken, paymentReference, shippingQuote, ...visible } = order
-  return visible
+  const { customerKey, customerToken, paymentReference, shippingQuote,
+    demoWalletDebit, demoWalletRefundedAt, ...visible } = order
+  return { ...visible, demoRefundAmount: refundAmount(order) }
 }
 
 function orderById(id) {
@@ -254,15 +292,7 @@ async function ownerOrderAction(order, action, body) {
       event(order, 'ORDER_STATUS', { status: order.status, message: 'Quán đang chuẩn bị món' })
       break
     case 'reject':
-      if (order.status !== 'PENDING') reject('Đơn đã được xử lý', 409)
-      order.reason = text(body.reason, 'Lý do từ chối')
-      order.status = 'REJECTED'
-      event(order, 'ORDER_STATUS', { status: order.status, message: order.reason })
-      if (order.paid && order.payment === 'ONLINE') {
-        order.refundStatus = 'REQUESTED'
-        event(order, 'REFUND_REQUESTED', { amount: order.total })
-      }
-      break
+      return rejectOwnerOrder(order, body, now)
     case 'pack':
       if (order.status !== 'CONFIRMED') reject('Đơn chưa được xác nhận', 409)
       order.status = 'PACKED'
@@ -346,7 +376,7 @@ function customerOrderView(order) {
   const confirmed = state.events.some(entry => entry.orderId === order.id && entry.status === 'CONFIRMED')
   return {
     id: order.id, status: order.status, confirmed, updatedAt: order.updatedAt,
-    reason: order.reason, refundStatus: order.refundStatus, driver: order.driver,
+    reason: order.reason, refundStatus: order.refundStatus, demoRefundAmount: refundAmount(order), driver: order.driver,
     providerStatus: order.providerStatus, createdAt: order.createdAt,
     address: order.address, note: order.note, customerName: order.customerName, customerPhone: order.customerPhone,
     items: order.checkoutItems, subtotal: order.subtotal, shippingFee: order.shippingFee,
@@ -406,7 +436,8 @@ async function route(req) {
     }
     if (resource !== 'orders') reject('Không tìm thấy đường dẫn', 404)
     if (method === 'GET' && !id) {
-      return { orders: state.orders.filter(row => secureEquals(key, row.customerKey)).map(customerOrderView) }
+      const orders = state.orders.filter(row => secureEquals(key, row.customerKey))
+      return { orders: orders.map(customerOrderView), walletBalance: walletBalance(orders) }
     }
     if (id) {
       const order = state.orders.find(row => row.id === id && secureEquals(key, row.customerKey))
@@ -433,10 +464,12 @@ async function route(req) {
     if (method === 'POST' && !id) {
       const body = await json(req)
       const orderId = text(body.id, 'Mã đơn', 100)
+      const orders = state.orders.filter(row => secureEquals(key, row.customerKey))
+      const balance = walletBalance(orders)
       const existing = state.orders.find(row => row.id === orderId)
       if (existing) {
         if (!secureEquals(key, existing.customerKey)) reject('Mã đơn đã được sử dụng', 409)
-        return customerOrderView(existing)
+        return { ...customerOrderView(existing), walletBalance: balance }
       }
 
       const order = newOrder(body, orderId, Date.now())
@@ -471,6 +504,10 @@ async function route(req) {
       if (discount !== amount || order.total !== subtotal - amount + fee) {
         reject('Tổng tiền hoặc mức giảm đã đổi. Vui lòng kiểm tra lại giỏ hàng.', 409)
       }
+      if (order.payment === 'ONLINE' && order.paid) {
+        if (balance < order.total) reject('Số dư ví demo không đủ (' + balance + 'đ)', 409)
+        order.demoWalletDebit = order.total
+      }
       order.customerKey = key
       order.discountAmount = discount
       if (voucher) order.voucherCode = voucher.code
@@ -484,7 +521,7 @@ async function route(req) {
         throw error
       }
       if (lalamove) quotes.delete(body.quoteId)
-      return customerOrderView(order)
+      return { ...customerOrderView(order), walletBalance: balance - (order.demoWalletDebit ?? 0) }
     }
   }
   if (url.pathname === '/menu' && method === 'GET') {

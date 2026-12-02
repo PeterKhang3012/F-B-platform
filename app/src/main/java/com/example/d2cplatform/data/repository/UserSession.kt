@@ -1,22 +1,30 @@
 package com.example.d2cplatform.data.repository
 
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
-// Singleton quản lý phiên đăng nhập và Ví điện tử (Dùng chung toàn App)
 object UserSession {
-    val walletBalance = MutableStateFlow(500000L) // Ví mặc định 500.000đ
+    private const val INITIAL_BALANCE = 500_000L
+    private var offlineBalance = INITIAL_BALANCE
+    private val _walletBalance = MutableStateFlow(INITIAL_BALANCE)
+    val walletBalance = _walletBalance.asStateFlow()
+
+    fun updateServerBalance(balance: Long) {
+        _walletBalance.value = balance
+    }
 
     @Synchronized
     fun deduct(amount: Long): Boolean {
-        if (walletBalance.value >= amount) {
-            walletBalance.value -= amount
-            return true
-        }
-        return false
+        _walletBalance.value = offlineBalance
+        if (offlineBalance < amount) return false
+        offlineBalance -= amount
+        _walletBalance.value = offlineBalance
+        return true
     }
 
     @Synchronized
     fun refund(amount: Long) {
-        walletBalance.value += amount
+        offlineBalance += amount
+        _walletBalance.value = offlineBalance
     }
 }

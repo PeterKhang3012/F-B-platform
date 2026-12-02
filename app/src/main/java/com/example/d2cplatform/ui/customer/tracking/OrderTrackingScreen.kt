@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import com.example.d2cplatform.data.model.OrderStatus
+import com.example.d2cplatform.data.model.PaymentStatus
 import com.example.d2cplatform.ui.common.OrderStatusTimeline
 import com.example.d2cplatform.ui.common.PriceText
 import com.example.d2cplatform.ui.common.StatusBadge
@@ -89,7 +90,11 @@ fun OrderTrackingScreen(
                             )
 
                             StatusBadge(
-                                text = if (currentOrder.isPaid) "Đã thanh toán" else "Thanh toán COD",
+                                text = when (currentOrder.paymentStatus) {
+                                    PaymentStatus.REFUNDED -> "Đã hoàn tiền"
+                                    PaymentStatus.PAID -> "Đã thanh toán"
+                                    else -> "Thanh toán COD"
+                                },
                                 containerColor = if (currentOrder.isPaid) Color(0xFFE8F5E9) else Color(0xFFFFF3E0),
                                 contentColor = if (currentOrder.isPaid) Color(0xFF2E7D32) else Color(0xFFE65100)
                             )
@@ -112,6 +117,17 @@ fun OrderTrackingScreen(
                             fontSize = 14.sp,
                             color = Color.DarkGray
                         )
+                        val refundAmount = currentOrder.demoRefundAmount
+                        if (refundAmount != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Đã hoàn vào ví demo: ")
+                                PriceText(priceVnd = refundAmount)
+                            }
+                        } else if (currentOrder.refundStatus == "REQUESTED") {
+                            Text("Đang chờ xử lý hoàn tiền", color = MaterialTheme.colorScheme.primary)
+                        } else if (currentOrder.refundStatus == "FAILED") {
+                            Text("Hoàn tiền chưa thành công", color = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
 
